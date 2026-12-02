@@ -207,7 +207,8 @@ object Main extends IOApp.Simple {
           app <+> Spa.routes(
             d,
             Spa.startsWith("api", "auth", "mcp", "oauth", ".well-known"),
-            notFound = Errors.respond(ErrorCode.PageNotFound)
+            notFound = Errors.respond(ErrorCode.PageNotFound),
+            appNames = sess.appNames
           )
         )
         // 本文の大きさの上限（添付ファイルの上限 + 1MB）。巨大な本文でメモリを使い切らせない

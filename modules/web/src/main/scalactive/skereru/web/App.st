@@ -109,6 +109,7 @@ def go(b: MailboxDto): Unit = { Store.nav := false; Router.go("/mail/" + Store.b
         <div class="who"><b>{{ userName }}</b><div class="muted small">{{ primary }}</div></div>
         <RouterLink to="/settings">設定・メールソフト・APIキー</RouterLink>
         <RouterLink v-if="Store.isAdmin" to="/admin">管理</RouterLink>
+        <AccountSwitcher />
         <a href="#" @click.prevent="logout()">ログアウト</a>
       </div>
     </div>

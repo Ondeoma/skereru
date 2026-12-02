@@ -13,7 +13,7 @@ object HeaderPolicy {
   private val rum = RumRoutes.origin.fold("")(" " + _)
   private val csp =
     s"default-src 'self'; script-src 'self'$rum; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:$idpImg; font-src 'self' data:; " +
-      s"connect-src 'self'$rum; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      s"connect-src 'self'$rum${sbirds.http.SecurityHeaders.ssoOrigin.fold("")(" " + _)}; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
 
   def apply(cfg: ApiConfig): SecurityHeaders.Policy = SecurityHeaders.Policy(
     hsts = SecurityHeaders.hsts(cfg.cookieSecure, "max-age=63072000; includeSubDomains"),

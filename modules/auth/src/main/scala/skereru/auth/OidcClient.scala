@@ -35,7 +35,11 @@ final class OidcClient private (cfg: OidcConfig, http: Client[IO], meta: Ref[IO,
       }
   }
 
-  def authorizationUri(state: String, verifier: String, nonce: String): IO[Uri] =
+  /** extra は認可の要求に足すパラメータ（login_hint・prompt など）。 */
+  def authorizationUri(state: String,
+                       verifier: String,
+                       nonce: String,
+                       extra: List[(String, String)] = Nil): IO[Uri] =
     discover.map { m =>
       m.authorizationEndpoint.withQueryParams(
         Map(
@@ -47,7 +51,7 @@ final class OidcClient private (cfg: OidcConfig, http: Client[IO], meta: Ref[IO,
           "nonce" -> nonce,
           "code_challenge" -> Crypto.pkceChallenge(verifier),
           "code_challenge_method" -> "S256"
-        )
+        ) ++ extra
       )
     }
 

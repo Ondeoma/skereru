@@ -45,6 +45,11 @@ final class AuthRoutes(oidc: Option[OidcClient],
       new OidcLoginFlow.Idp[Identity] {
         def authorizationUri(state: String, verifier: String, nonce: String): IO[Uri] =
           o.authorizationUri(state, verifier, nonce)
+        override def authorizationUri(state: String,
+                                      verifier: String,
+                                      nonce: String,
+                                      extra: List[(String, String)]): IO[Uri] =
+          o.authorizationUri(state, verifier, nonce, extra)
         def authenticate(code: String, verifier: String, nonce: String, now: Instant): IO[Identity] =
           o.authenticate(code, verifier, nonce, now)
       }

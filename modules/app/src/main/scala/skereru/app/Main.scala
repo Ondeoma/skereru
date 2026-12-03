@@ -113,7 +113,18 @@ object Main extends IOApp.Simple {
         )
         mailAuth = new MailAuth(users)
         sess = new SessionAuth(users, cfg.api)
-        adminSvc = new AdminService(xa, users, domains, mail, delivery, box, dns, cfg.mail, cfg.api)
+        adminSvc = new AdminService(
+          xa,
+          users,
+          domains,
+          mail,
+          delivery,
+          box,
+          // DNS の設定の確認は、公開のリゾルバーで、覚えずに毎回引く（「再確認」ですぐに反映されるように）
+          new JndiDns(cfg.mail.dnsCheckServers, ttlSeconds = 0),
+          cfg.mail,
+          cfg.api
+        )
         mailSvc = new MailService(mail, users, domains, queue, blobs, delivery, cfg.mail, changes.publish, schedules)
         imports = new ImportStore(xa)
         dmarc = new DmarcStore(xa)

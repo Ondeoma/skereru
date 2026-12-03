@@ -126,6 +126,7 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `MAX_MESSAGE_MB` / `MAX_RECIPIENTS` / `MAX_RECIPIENTS_PER_HOUR` / `DEFAULT_QUOTA_MB` | メッセージの大きさ・宛先の数・1時間に外へ送れる宛先の数・容量の既定値 |
 | `SPAM_JUNK_SCORE` / `SPAM_REJECT_SCORE` | 迷惑メールに振り分ける点・受信を拒否する点（既定 5・15） |
 | `DNS_SERVERS` / `DNSBL_ZONES` | 問い合わせる DNS サーバー・DNSBL のゾーン（カンマ区切り） |
+| `DNS_CHECK_SERVERS` | 管理画面の「DNS の設定」で今の値を確かめる DNS サーバー（カンマ区切り）。既定は公開のリゾルバー（1.1.1.1・8.8.8.8）で、`system` なら OS の設定を使う |
 | `CLAMAV` / `GREYLIST` | ClamAV（`host:port`）・グレイリスト（`true`） |
 | `RELAY_HOST` / `RELAY_PORT` / `RELAY_TLS` / `RELAY_USER` / `RELAY_PASSWORD` | 外への送信を中継するサーバー（未設定なら MX へ直接） |
 | `OUTBOUND_VERIFY_TLS` / `OUTBOUND_REQUIRE_TLS` | 外への送信で相手の証明書を確かめる・TLS を必須にする |

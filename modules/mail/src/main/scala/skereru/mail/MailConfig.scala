@@ -25,6 +25,11 @@ final case class MailConfig(
   defaultQuotaBytes: Long = 10L * 1024 * 1024 * 1024,
   thresholds: SpamThresholds = SpamThresholds(),
   dnsServers: List[String] = Nil,
+  /**
+   * 管理画面の「DNS の設定」で、今の値を確かめるのに使う DNS サーバー。インターネットから見える値を確かめるため、
+   * 既定は公開のリゾルバー（社内リゾルバーは、社内向けの上書きや古い答えを返すことがある）。空なら OS の設定を使う。
+   */
+  dnsCheckServers: List[String] = MailConfig.PublicResolvers,
   dnsblZones: List[String] = Nil,
   greylist: Boolean = false,
   greylistDelaySecs: Int = 60,
@@ -48,3 +53,7 @@ final case class MailConfig(
   zone: ZoneId = ZoneId.of("Asia/Tokyo"),
   imapIdlePollMs: Int = 2000,
   version: String = "0.1.0")
+
+object MailConfig {
+  val PublicResolvers: List[String] = List("1.1.1.1", "8.8.8.8")
+}

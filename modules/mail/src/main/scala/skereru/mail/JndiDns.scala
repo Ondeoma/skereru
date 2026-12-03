@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.naming.directory.InitialDirContext
 import javax.naming.{NameNotFoundException, NamingException}
 
-/** JNDI（JDK 標準）の DNS。servers が空なら OS の設定を使う。結果は ttlSeconds の間覚えておく。 */
+/** JNDI（JDK 標準）の DNS。servers が空なら OS の設定を使う。結果は ttlSeconds の間覚えておく（0 なら覚えずに毎回引く）。 */
 final class JndiDns(servers: List[String], timeoutMs: Int = 3000, ttlSeconds: Int = 300) extends Dns {
 
   private val cache = new ConcurrentHashMap[String, (Long, Either[String, List[String]])]()
@@ -42,22 +42,17 @@ final class JndiDns(servers: List[String], timeoutMs: Int = 3000, ttlSeconds: In
             Right(Nil)
           case e: NamingException => Left(Option(e.getMessage).getOrElse(e.toString))
         }
-      if cache.size() > 50_000 then cache.clear()
-      // 一時的な失敗は短い間だけ覚える
-      cache.put(key, (now + (if r.isRight then ttlSeconds * 1000L else 30_000L), r))
+      if ttlSeconds > 0 then {
+        if cache.size() > 50_000 then cache.clear()
+        // 一時的な失敗は短い間だけ覚える
+        cache.put(key, (now + (if r.isRight then ttlSeconds * 1000L else 30_000L), r))
+      }
       r
     }
   }
 
   /** TXT の値（"…" "…" に分かれた文字列は連結する）。 */
-  def txt(name: String): Either[String, List[String]] =
-    query(name, "TXT").map(_.map { raw =>
-      val parts = "\"((?:[^\"\\\\]|\\\\.)*)\"".r.findAllMatchIn(raw).map(_.group(1).replace(
-        "\\\"",
-        "\""
-      ).replace("\\\\", "\\")).toList
-      if parts.isEmpty then raw else parts.mkString
-    })
+  def txt(name: String): Either[String, List[String]] = query(name, "TXT").map(_.map(JndiDns.joinTxt))
 
   def addresses(name: String): Either[String, List[InetAddress]] =
     for {
@@ -99,4 +94,18 @@ final class JndiDns(servers: List[String], timeoutMs: Int = 3000, ttlSeconds: In
       }
     case _ => Nil
   }
+}
+
+object JndiDns {
+
+  private val TxtPart = "\"((?:[^\"\\\\]|\\\\.)*)\"|(\\S+)".r
+
+  /**
+   * JNDI が返す TXT の 1 レコードを、1 つの文字列につなぐ。JNDI は空白や引用符を含む部分だけを "…" で囲み、
+   * ほかの部分は囲まずに空白で区切って返す（例: 長い DKIM の値 `"v=DKIM1; k=rsa; p=AB" CD`）。
+   */
+  def joinTxt(raw: String): String =
+    TxtPart.findAllMatchIn(raw).map { m =>
+      Option(m.group(1)).map(_.replace("\\\"", "\"").replace("\\\\", "\\")).getOrElse(m.group(2))
+    }.mkString
 }

@@ -161,6 +161,11 @@ object Config {
             opt("SPAM_REJECT_SCORE").flatMap(_.toDoubleOption).getOrElse(15.0)
           ),
           dnsServers = list("DNS_SERVERS"),
+          dnsCheckServers = list("DNS_CHECK_SERVERS") match {
+            case Nil => MailConfig.PublicResolvers
+            case List("system") => Nil
+            case xs => xs
+          },
           dnsblZones = list("DNSBL_ZONES"),
           greylist = bool("GREYLIST", false),
           greylistDelaySecs = int("GREYLIST_DELAY").getOrElse(60),

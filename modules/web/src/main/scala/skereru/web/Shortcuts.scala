@@ -6,7 +6,7 @@ import org.scalajs.dom
 
 /**
  * キーボードのショートカット（Gmail に近いもの）. 画面ごとに handlers を登録し、離れるときに外す.
- * 入力欄・ダイアログ・修飾キー（Ctrl・⌘・Alt）のときは使わない.
+ * 入力欄・ダイアログ・モーダル（添付のプレビューなど）・修飾キー（Ctrl・⌘・Alt）のときは使わない.
  */
 object Shortcuts {
 
@@ -39,10 +39,13 @@ object Shortcuts {
 
   private def go(path: String): Unit = Router.go(path)
 
+  /** モーダルが開いているか（Esc はモーダルを閉じるのに使うので、画面のショートカットに渡さない）. */
+  private def modalOpen: Boolean = dom.document.querySelector(".modal-bg") != null
+
   def install(): Unit = dom.document.addEventListener(
     "keydown",
     (e: dom.KeyboardEvent) =>
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && !Dom.isTyping(e) && Dialog.current.v.isEmpty) {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !Dom.isTyping(e) && Dialog.current.v.isEmpty && !modalOpen) {
         val k = e.key
         if (pendingG) {
           pendingG = false

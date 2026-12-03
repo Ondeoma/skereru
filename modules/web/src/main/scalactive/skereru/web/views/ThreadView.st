@@ -18,7 +18,9 @@ case class State(thread: RV[Option[ThreadDto]] = RV(None),
                  error: RV[String] = RV(""),
                  invites: RV[Map[String, InviteDto]] = RV(Map.empty),
                  unregister: RV[Option[() => Unit]] = RV(None),
-                 saving: RV[Option[(UUID, List[String])]] = RV(None))
+                 saving: RV[Option[(UUID, List[String])]] = RV(None),
+                 // 添付のプレビュー（表示できる添付の一覧と、開いている番号）
+                 preview: RV[Option[(List[(String, String, String, String)], Int)]] = RV(None))
 
 def initState() = State()
 
@@ -167,6 +169,17 @@ def toLine(m: MessageDetailDto): String = "宛先: " + (m.summary.to ++ m.cc).ma
 def authWarn(m: MessageDetailDto): Boolean = m.auth.exists(a => a.dmarc.startsWith("fail") || (a.spf.startsWith("fail") && !a.dkim.startsWith("pass")))
 def partUrl(m: MessageDetailDto, a: AttachmentDto): String = s"/api/messages/${m.summary.id}/parts/${a.part}?download=1"
 def files(m: MessageDetailDto): List[AttachmentDto] = m.attachments.filterNot(_.inline)
+
+/** 添付を押した: 表示できるものはプレビューを開き（このメールの表示できる添付を ← → で行き来できる）、ほかはダウンロード. */
+def openFile(s: State, m: MessageDetailDto, a: AttachmentDto, e: dom.Event): Unit =
+  if (Preview.canPreview(a.contentType, a.filename)) {
+    e.preventDefault()
+    val shown = files(m).filter(f => Preview.canPreview(f.contentType, f.filename))
+    s.preview := Some((shown.map(f => (partUrl(m, f), f.filename, f.contentType, partUrl(m, f))), shown.indexWhere(_.part == a.part).max(0)))
+  }
+def fileTitle(a: AttachmentDto): String =
+  if (Preview.canPreview(a.contentType, a.filename)) s"${a.filename}（クリックでプレビュー）" else s"${a.filename}（クリックでダウンロード）"
+def previews(s: State) = s.preview.mapC(_.toList)
 def unsubscribe(m: MessageDetailDto): Option[String] =
   m.listUnsubscribe.flatMap(u => "<(https://[^>]+)>".r.findFirstMatchIn(u).map(_.group(1)))
 def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m.summary.id)) "msg open" else "msg")
@@ -239,10 +252,12 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
           <pre v-else class="text">{{ m.text }}</pre>
         </div>
         <div v-if="files(m).nonEmpty" class="files">
-          <a v-for="a in files(m)" class="file" :href="partUrl(m, a)" :title="a.filename">
-            <span class="fi">📄</span><span class="fname">{{ a.filename }}</span><span class="muted small">{{ Fmt.bytes(a.size.toLong) }}</span>
-            <button v-if="Store.skawauReady" type="button" class="ghost small save" :title='AppNames.of("skawau").mapC(_ + " に保存")' @click.prevent.stop="askSave(s, m, List(a.part))">☁️</button>
-          </a>
+          <span v-for="a in files(m)" class="file">
+            <a class="fopen" :href="partUrl(m, a)" :title="fileTitle(a)" @click="openFile(s, m, a, event)">
+              <span class="fi">📄</span><span class="fname">{{ a.filename }}</span><span class="muted small">{{ Fmt.bytes(a.size.toLong) }}</span></a>
+            <a class="save" :href="partUrl(m, a)" title="ダウンロード">⬇</a>
+            <button v-if="Store.skawauReady" type="button" class="ghost small save" :title='AppNames.of("skawau").mapC(_ + " に保存")' @click="askSave(s, m, List(a.part))">☁️</button>
+          </span>
           <button v-if="Store.skawauReady" type="button" class="small" @click="askSave(s, m, Nil)">☁️ すべて {{ AppNames.of("skawau") }} に保存</button>
         </div>
         <div class="actions">
@@ -253,6 +268,7 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
         </div>
       </template>
     </div>
+    <AttachmentPreview v-for="p in previews(s)" :items="p._1" :start="p._2" :onClose="_ => s.preview := None" />
     <SkawauPicker v-for="_ in savers(s)" :folderMode="true" :onClose="_ => s.saving := None" :onFolder="(f: Option[UUID]) => saveTo(s, f)" />
   </div>
 </template>
@@ -289,6 +305,10 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
 .files { display: flex; flex-wrap: wrap; gap: .6rem; margin: .9rem .4rem 0 3.6rem; }
 .file { display: flex; align-items: center; gap: .4rem; border: 1px solid var(--line); border-radius: 8px; padding: .45rem .7rem; color: var(--fg); max-width: 260px; }
 .file:hover { background: var(--hover); text-decoration: none; }
+.fopen { display: flex; align-items: center; gap: .4rem; color: var(--fg); min-width: 0; }
+.fopen:hover { text-decoration: none; }
+a.save { color: var(--muted); padding: 0 .2rem; }
+a.save:hover { color: var(--accent); text-decoration: none; }
 .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .86rem; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem .4rem 1.2rem 3.6rem; }
 .actions button { border-radius: 18px; padding: .4rem 1rem; }

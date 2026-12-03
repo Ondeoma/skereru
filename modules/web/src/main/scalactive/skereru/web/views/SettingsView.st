@@ -27,6 +27,9 @@ case class State(tab: RV[String] = RV("general"),
                  block: RV[String] = RV(""),
                  rules: RV[List[FilterRuleDto]] = RV(Nil),
                  editing: RV[Option[(Option[UUID], FilterRuleReq)]] = RV(None),
+                 // Gmail のフィルタから置き換えた規則（選んでから登録する）と、選んだものの番号
+                 gmail: RV[Option[GmailFiltersDto]] = RV(None),
+                 gmailPick: RV[Set[Int]] = RV(Set.empty),
                  passwords: RV[List[AppPasswordDto]] = RV(Nil),
                  pwName: RV[String] = RV(""),
                  createdPw: RV[Option[CreatedAppPasswordDto]] = RV(None),
@@ -153,6 +156,45 @@ def moveRule(s: State, r: FilterRuleDto, dir: Int): Unit = {
     Toasts.report(Api.putUnit("/api/filters/order", ReorderReq(re.map(_.id)).asJson))(_ => loadRules(s))
   }
 }
+/** Gmail のフィルタ（mailFilters.xml）を読んで、置き換えた規則を選ぶ画面を開く. */
+def pickGmailFilters(s: State, e: dom.Event): Unit = {
+  val input = e.target.asInstanceOf[dom.HTMLInputElement]
+  Option(input.files).filter(_.length > 0).map(_(0)).foreach { f =>
+    val text = f.asInstanceOf[js.Dynamic].text().asInstanceOf[js.Promise[String]].toFuture
+    Toasts.report(text.flatMap(x => Api.post[GmailFiltersDto]("/api/filters/gmail", GmailFiltersReq(x).asJson))) { d =>
+      if (d.rules.isEmpty) Toasts.show(s"置き換えられるフィルタがありませんでした（${d.skipped} 件）")
+      else { s.gmail := Some(d); s.gmailPick := d.rules.indices.toSet }
+    }
+  }
+  input.value = ""
+}
+def gmailRules(s: State) = s.gmail.mapC(_.toList.flatMap(_.rules.zipWithIndex))
+def gmailOpen(s: State) = s.gmail.mapC(_.toList)
+def gmailPicked(s: State, i: Int) = s.gmailPick.mapC(_.contains(i))
+def gmailToggle(s: State, i: Int): Unit = s.gmailPick := (if (s.gmailPick.v(i)) s.gmailPick.v - i else s.gmailPick.v + i)
+def gmailSummary(s: State, r: FilterRuleReq): String =
+  r.conditions.map(condText).mkString(" かつ ") + " → " + r.actions.map(actText(s, _)).mkString("、")
+
+/** 選んだ規則を登録する（移動先のフォルダがなければ作る）. 順に登録して、規則の並びを Gmail と同じにする. */
+def importGmailFilters(s: State): Unit = s.gmail.v.foreach { d =>
+  val picked = d.rules.zipWithIndex.collect { case (g, i) if s.gmailPick.v(i) => g.rule }
+  val have = Store.mailboxes.v.map(_.name).toSet + "Archive"
+  // 「親/子」のフォルダは、親から順に作る
+  val folders = picked.flatMap(_.actions.filter(_.kind == RuleAction.Move).flatMap(_.arg))
+    .flatMap(n => n.split('/').inits.toList.reverse.drop(1).map(_.mkString("/"))).distinct.filterNot(have)
+  val run = folders.foldLeft(scala.concurrent.Future.unit)((f, n) =>
+    f.flatMap(_ => Api.post[MailboxDto]("/api/mailboxes", CreateMailboxReq(n).asJson).map(_ => ()))
+  ).flatMap(_ =>
+    picked.foldLeft(scala.concurrent.Future.unit)((f, r) => f.flatMap(_ => Api.post[FilterRuleDto]("/api/filters", r.asJson).map(_ => ())))
+  )
+  Toasts.report(run) { _ =>
+    s.gmail := None
+    loadRules(s)
+    Store.changed()
+    Toasts.show(s"${picked.size} 件の規則を登録しました" + (if (folders.nonEmpty) s"（フォルダを ${folders.size} 個作りました）" else ""))
+  }
+}
+
 def condText(c: RuleConditionDto): String =
   s"${if (c.field == RuleField.Header) c.header.getOrElse("") else RuleField.label(c.field)} が「${c.value}」${RuleOp.label(c.op)}"
 def actText(s: State, a: RuleActionDto): String = {
@@ -379,7 +421,9 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
 
     <template v-if="on(s, &quot;filters&quot;)">
       <section class="panel">
-        <div class="row"><h2 class="grow">振り分けの規則</h2><button class="primary small" @click="newRule(s)">＋ 規則を追加</button></div>
+        <div class="row"><h2 class="grow">振り分けの規則</h2>
+          <label class="btn small" title="Gmail の 設定 →「フィルタとブロック中のアドレス」でエクスポートした mailFilters.xml を選びます">Gmail のフィルタを取り込む<input type="file" accept=".xml,text/xml,application/xml" class="hidden" @change="pickGmailFilters(s, event)"></label>
+          <button class="primary small" @click="newRule(s)">＋ 規則を追加</button></div>
         <p class="muted small">受け取ったメールに上から順に当てはめます（迷惑メールの判定の後）。</p>
         <div v-for="r in s.rules" :key="r.id" class="rule">
           <input type="checkbox" :checked="r.enabled" @change="toggleRule(s, r)" title="有効">
@@ -391,6 +435,19 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
         </div>
         <p v-if="s.rules.mapC(_.isEmpty)" class="muted">規則はありません</p>
       </section>
+      <Modal v-for="g in gmailOpen(s)" :onClose="_ => s.gmail := None" :wide="true">
+        <h2>Gmail のフィルタの取り込み</h2>
+        <p class="muted small">登録する規則を選んでください。無効の規則は、置き換えられない条件があったもの・転送するものです。内容を確かめてから、一覧で有効にしてください。<span v-if="g.skipped > 0">置き換えられなかったフィルタが {{ g.skipped }} 件あります（「重要」・カテゴリだけのもの、条件が多すぎるものなど）。</span></p>
+        <div class="gmail-list">
+          <label v-for="gi in gmailRules(s)" class="rule">
+            <input type="checkbox" :checked="gmailPicked(s, gi._2)" @change="gmailToggle(s, gi._2)">
+            <div class="grow"><b>{{ gi._1.rule.name }}</b> <span v-if="!gi._1.rule.enabled" class="muted small">（無効で登録）</span>
+              <div class="muted small">{{ s.targets.mapC(_ => gmailSummary(s, gi._1.rule)) }}</div>
+              <div v-for="n in gi._1.notes" class="small warn-note">⚠️ {{ n }}</div></div>
+          </label>
+        </div>
+        <div class="actions"><button @click="s.gmail := None">キャンセル</button><button class="primary" :disabled="s.gmailPick.mapC(_.isEmpty)" @click="importGmailFilters(s)">選んだ規則を登録</button></div>
+      </Modal>
       <Modal v-for="f in form(s)" :onClose="_ => s.editing := None" :wide="true">
         <h2>振り分けの規則</h2>
         <label class="field"><span>名前</span><input type="text" :value="f.name" @input="upd(s)(_.copy(name = Dom.value(event)))"></label>
@@ -648,6 +705,9 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
 .hidden-file { display: none; }
 .tabs { flex-wrap: nowrap; }
 .rule { display: flex; align-items: center; gap: .5rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.gmail-list { max-height: 60vh; overflow-y: auto; }
+.gmail-list .rule { align-items: flex-start; cursor: pointer; }
+.warn-note { color: var(--warn, #b45309); margin-top: .15rem; }
 .cond { margin-bottom: .4rem; }
 .hname { width: 9rem; }
 .scopes { margin: .5rem 0; }

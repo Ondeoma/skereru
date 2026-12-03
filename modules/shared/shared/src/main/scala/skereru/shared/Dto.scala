@@ -405,6 +405,15 @@ final case class FilterRuleReq(name: String,
                                actions: List[RuleActionDto])
   derives Encoder.AsObject, Decoder
 
+/** Gmail のフィルタ（mailFilters.xml の中身）を、振り分けの規則に置き換える. */
+final case class GmailFiltersReq(xml: String) derives Encoder.AsObject, Decoder
+
+/** 置き換えた規則と注意書き. */
+final case class GmailFilterDto(rule: FilterRuleReq, notes: List[String]) derives Encoder.AsObject, Decoder
+
+/** 置き換えた規則の一覧と、置き換えなかったフィルタの数. */
+final case class GmailFiltersDto(rules: List[GmailFilterDto], skipped: Int) derives Encoder.AsObject, Decoder
+
 final case class ReorderReq(ids: List[UUID]) derives Encoder.AsObject, Decoder
 
 final case class AppPasswordDto(id: UUID,

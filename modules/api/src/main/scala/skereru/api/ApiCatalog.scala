@@ -38,6 +38,7 @@ object ApiCatalog {
     Endpoint("POST", "/api/drafts", "下書きを保存（ComposeReq）"),
     Endpoint("GET", "/api/drafts/{messageId}", "下書きを開く（作成の内容 req と、添付・本文の画像を作り直したアップロード uploads）"),
     Endpoint("GET", "/api/filters", "振り分けの規則"),
+    Endpoint("POST", "/api/filters/gmail", "Gmail のフィルタ（{xml: mailFilters.xml の中身}）を規則に置き換える（登録はしない）"),
     Endpoint(
       "POST",
       "/api/filters",

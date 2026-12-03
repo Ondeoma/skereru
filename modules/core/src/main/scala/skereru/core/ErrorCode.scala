@@ -72,6 +72,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case RuleTooMany extends ErrorCode("SKERERU-3022", 400, "規則が多すぎます")
   case RuleNotFound extends ErrorCode("SKERERU-3023", 404, "規則が見つかりません")
   case RuleInvalid extends ErrorCode("SKERERU-3024", 400, "規則が正しくありません")
+  case GmailFiltersUnreadable extends ErrorCode("SKERERU-3025", 400, "Gmail のフィルタのファイル（mailFilters.xml）として読めません")
   case TimezoneInvalid extends ErrorCode("SKERERU-3031", 400, "タイムゾーンが正しくありません")
   case VacationNeedsSend extends ErrorCode("SKERERU-3032", 403, "自動返信の設定には send のスコープが必要です")
   case SettingsInvalid extends ErrorCode("SKERERU-3033", 400, "設定が正しくありません")

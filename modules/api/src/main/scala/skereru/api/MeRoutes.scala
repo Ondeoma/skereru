@@ -12,7 +12,7 @@ import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import skereru.auth.*
-import skereru.core.Rules
+import skereru.core.{GmailFilters, Rules}
 import skereru.db.*
 import skereru.mail.MailConfig
 import skereru.shared.*
@@ -45,6 +45,7 @@ final class MeRoutes(users: UserStore,
     case req @ DELETE -> Root / "api" / "me" / "api-keys" / UuidVar(id) => deleteMeApiKey(req, id)
     case req @ GET -> Root / "api" / "filters" => getFilters(req)
     case req @ POST -> Root / "api" / "filters" => postFilters(req)
+    case req @ POST -> Root / "api" / "filters" / "gmail" => postFiltersGmail(req)
     case req @ PUT -> Root / "api" / "filters" / "order" => putFiltersOrder(req)
     case req @ PUT -> Root / "api" / "filters" / UuidVar(id) => putFilter(req, id)
     case req @ DELETE -> Root / "api" / "filters" / UuidVar(id) => deleteFilter(req, id)
@@ -192,6 +193,17 @@ final class MeRoutes(users: UserStore,
               else queue.createRule(s.user.id, v).flatMap(Created(_))
             )
           )
+      )
+    )
+
+  /** Gmail のフィルタ（mailFilters.xml）を規則に置き換えて返す（登録はしない. 画面で選んでから、ふつうの規則として登録する）. */
+  private def postFiltersGmail(req: Request[IO]): IO[Response[IO]] =
+    authed(req)(_ =>
+      body[GmailFiltersReq](req)(r =>
+        GmailFilters.convert(r.xml) match {
+          case Left(_) => err(ErrorCode.GmailFiltersUnreadable)
+          case Right((rules, skipped)) => Ok(GmailFiltersDto(rules.map(c => GmailFilterDto(c.rule, c.notes)), skipped))
+        }
       )
     )
 

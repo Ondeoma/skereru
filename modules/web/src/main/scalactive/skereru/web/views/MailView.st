@@ -14,6 +14,11 @@ case class State(list: RV[List[MessageSummaryDto]] = RV(Nil),
                  selected: RV[List[String]] = RV(Nil),
                  // 最後にチェックを押したメール（Shift を押しながら押すと、ここからの範囲をまとめて選ぶ）
                  anchor: RV[Option[String]] = RV(None),
+                 // 選択のメニューで選んだ条件（名前・検索に足す条件）. ほかのページも含めて選ぶ案内に使う
+                 picked: RV[Option[(String, String)]] = RV(None),
+                 // ほかのページも含めて選んでいるとき（条件の名前・上限で切ったか）
+                 wide: RV[Option[(String, Boolean)]] = RV(None),
+                 selMenu: RV[Boolean] = RV(false),
                  loading: RV[Boolean] = RV(true),
                  key: RV[String] = RV(""),
                  cursor: RV[Int] = RV(-1),
@@ -33,13 +38,17 @@ def route(): (Option[MailboxDto], String, Boolean) = {
 def load(s: State): Unit = {
   val (box, q, isSearch) = route()
   val key = box.map(_.id.toString).getOrElse("") + "|" + q
-  if (key != s.key.v) { s.offset := 0; s.selected := Nil; s.anchor := None; s.key := key }
+  if (key != s.key.v) { s.offset := 0; clearSel(s); s.anchor := None; s.key := key }
   if (box.isEmpty && !isSearch) { s.loading := false; s.list := Nil; s.total := 0 }
   else {
     pageTitle(box.map(Store.boxLabel).getOrElse(listTitle(q)))
     Api.messages(box.map(_.id), q, s.offset.v, Store.settings.v.pageSize).onComplete { r =>
       s.loading := false
-      r.fold(Toasts.error, l => { s.list := l.items; s.total := l.total; s.selected := s.selected.v.filter(id => l.items.exists(_.id.toString == id)) })
+      r.fold(Toasts.error, l => {
+        s.list := l.items; s.total := l.total
+        // ほかのページも含めて選んでいる間は、表示していないメールの選択も残す
+        if (s.wide.v.isEmpty) s.selected := s.selected.v.filter(id => l.items.exists(_.id.toString == id))
+      })
     }
   }
 }
@@ -81,19 +90,66 @@ def inSnoozed = computed { Router.href.v; new dom.URL(dom.window.location.href).
 def ids(s: State): List[UUID] = s.selected.v.map(UUID.fromString)
 def anySelected(s: State) = s.selected.mapC(_.nonEmpty)
 def allSelected(s: State) = computed { s.list.v.nonEmpty && s.selected.v.size == s.list.v.size }
-def toggleAll(s: State): Unit = s.selected := (if (allSelected(s).v) Nil else s.list.v.map(_.id.toString))
+def toggleAll(s: State): Unit = if (allSelected(s).v || s.wide.v.isDefined) clearSel(s) else pick(s, "すべて", "", _ => true)
+
+/** 選択を解く（ほかのページも含めた選択も）. */
+def clearSel(s: State): Unit = { s.selected := Nil; s.picked := None; s.wide := None }
+
+/** 選択のメニュー（Gmail と同じ）: このページで、条件に合うメールを選ぶ. 名前・検索に足す条件・このページでの判定. */
+val selOptions: List[(String, String, MessageSummaryDto => Boolean)] = List(
+  ("すべて", "", _ => true),
+  ("既読", "is:read", _.seen),
+  ("未読", "is:unread", !_.seen),
+  ("スター付き", "is:starred", _.flagged),
+  ("スターなし", "is:unstarred", !_.flagged)
+)
+def pick(s: State, label: String, cond: String, f: MessageSummaryDto => Boolean): Unit = {
+  s.selMenu := false
+  s.wide := None
+  s.selected := s.list.v.filter(f).map(_.id.toString)
+  s.picked := Some((label, cond))
+}
+def pickOpt(s: State, o: (String, String, MessageSummaryDto => Boolean)): Unit = pick(s, o._1, o._2, o._3)
+
+/** ほかのページも含めて、条件に合うメールをすべて選ぶ（今の一覧の条件に、選んだ条件を足して探す）. */
+def selectWide(s: State): Unit = s.picked.v.foreach { (label, cond) =>
+  val (b, q, _) = route()
+  Toasts.report(Api.messageIds(b.map(_.id), (q + " " + cond).trim)) { r =>
+    s.selected := r.ids.map(_.toString)
+    s.wide := Some((label, r.capped))
+  }
+}
+/** 「ほかのページも含めて選ぶ」の案内を出すか（このページで選んだ後、ほかのページがあるとき）. */
+def offerWide(s: State) = computed { s.picked.v.isDefined && s.wide.v.isEmpty && s.total.v > s.list.v.size && s.selected.v.nonEmpty }
+def offerText(s: State) = computed {
+  s.picked.v.fold("") { (label, _) =>
+    if (label == "すべて") s"このページの ${s.selected.v.size} 件を選択しました。"
+    else s"このページで「$label」の ${s.selected.v.size} 件を選択しました。"
+  }
+}
+def offerButton(s: State) = computed {
+  s.picked.v.fold("") { (label, _) =>
+    if (label == "すべて") s"この一覧の ${s.total.v} 件をすべて選択" else s"「$label」のメールを、ほかのページも含めてすべて選択"
+  }
+}
+def wideText(s: State) = computed {
+  s.wide.v.fold("") { (label, capped) =>
+    val what = if (label == "すべて") "この一覧の" else s"「$label」の"
+    s"${what}メール ${s.selected.v.size} 件を、ほかのページも含めて選択しています。" + (if (capped) "（多すぎるため、新しいものから選べる数までにしています）" else "")
+  }
+}
 
 def act(s: State, r: UpdateMessagesReq, msg: String, undo: Option[UpdateMessagesReq] = None): Unit =
   Toasts.report(Api.update(r)) { n =>
-    s.selected := Nil
+    clearSel(s)
     Toasts.show(s"${n.count} 件を$msg", action = undo.map(u => "元に戻す" -> (() => Toasts.report(Api.update(u))(_ => Store.changed()))), ms = undo.map(_ => 8000))
     Store.changed()
   }
 
 
 def markRead(s: State, read: Boolean): Unit = act(s, UpdateMessagesReq.of(ids(s)).copy(seen = Some(read)), if (read) "既読にしました" else "未読にしました")
-def snooze(s: State): Unit = Store.snooze(ids(s))(() => s.selected := Nil)
-def unsnooze(s: State): Unit = { Store.unsnooze(ids(s)); s.selected := Nil }
+def snooze(s: State): Unit = Store.snooze(ids(s))(() => clearSel(s))
+def unsnooze(s: State): Unit = { Store.unsnooze(ids(s)); clearSel(s) }
 
 def archive(s: State): Unit = Store.special(SpecialUse.Archive).foreach { a =>
   val from = box.v.map(_.id)
@@ -180,7 +236,14 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 <template>
   <div class="mail">
     <div class="bar">
-      <input type="checkbox" :checked="allSelected(s)" @change="toggleAll(s)" title="すべて選ぶ">
+      <span class="selbox" v-click-outside="if (s.selMenu.v) s.selMenu := false">
+        <input type="checkbox" :checked="allSelected(s)" @change="toggleAll(s)" title="このページをすべて選ぶ">
+        <button class="ghost caret" title="条件で選ぶ（すべて・既読・未読・スター）" @click="s.selMenu := !s.selMenu.v">▾</button>
+        <div v-if="s.selMenu" class="selmenu">
+          <button v-for="o in selOptions" class="ghost" @click="pickOpt(s, o)">{{ o._1 }}</button>
+          <button class="ghost" @click="s.selMenu := false; clearSel(s)">選択解除</button>
+        </div>
+      </span>
       <template v-if="anySelected(s)">
         <button v-if="inTrash.mapC(!_)" class="ghost" title="アーカイブ（受信トレイから外して保管します。検索や「アーカイブ」からいつでも見られます）" @click="archive(s)">🗄</button>
         <button v-if="inSnoozed.mapC(!_)" class="ghost" title="スヌーズ（指定した日時まで一覧から隠し、その日時に受信トレイへ戻す）" @click="snooze(s)">⏰</button>
@@ -205,6 +268,8 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
       <button class="ghost tool-ic" title="前へ" aria-label="前へ" :disabled="hasPrev(s).mapC(!_)" @click="page(s, -1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
       <button class="ghost tool-ic" title="次へ" aria-label="次へ" :disabled="hasNext(s).mapC(!_)" @click="page(s, 1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
     </div>
+    <div v-if="offerWide(s)" class="wide">{{ offerText(s) }} <button class="link" @click="selectWide(s)">{{ offerButton(s) }}</button></div>
+    <div v-if="s.wide.mapC(_.isDefined)" class="wide">{{ wideText(s) }} <button class="link" @click="clearSel(s)">選択を解除</button></div>
     <h1 class="title only-sp">{{ title }}</h1>
     <div class="list">
       <div v-for="m in s.list" :key="m.id" :class="rowClassAt(s, m)" @click="open(m)">
@@ -231,7 +296,15 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
   border-bottom: 1px solid var(--line); min-height: 46px; }
 .tool-ic { width: 36px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
 .tool-ic svg { display: block; }
-.bar input[type="checkbox"] { margin: 0 .6rem 0 .45rem; }
+.bar input[type="checkbox"] { margin: 0 0 0 .45rem; }
+.selbox { position: relative; display: inline-flex; align-items: center; margin-right: .4rem; }
+.caret { padding: 0 .3rem; font-size: .75rem; }
+.selmenu { position: absolute; top: 100%; left: 0; z-index: 60; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+  padding: 4px; display: flex; flex-direction: column; min-width: 9rem; }
+.selmenu button { justify-content: flex-start; text-align: left; padding: .4rem .7rem; }
+.wide { text-align: center; padding: .5rem .8rem; background: var(--accent-weak); font-size: .88rem; }
+.link { background: none; border: none; color: var(--accent); padding: 0 .2rem; cursor: pointer; font-weight: 600; }
+.link:hover { text-decoration: underline; }
 .sep { width: 1px; height: 20px; background: var(--line); margin: 0 .3rem; }
 .title { font-size: 1.1rem; margin: .6rem .9rem; }
 .row { display: grid; grid-template-columns: 34px 30px minmax(120px, 210px) 1fr 24px 76px; align-items: center; gap: .3rem; padding: 0 .9rem 0 .5rem;

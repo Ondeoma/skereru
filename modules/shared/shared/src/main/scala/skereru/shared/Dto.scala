@@ -320,6 +320,9 @@ object UpdateMessagesReq {
   def of(ids: List[UUID]): UpdateMessagesReq = UpdateMessagesReq(ids, None, None, None, None, None)
 }
 
+/** ページをまたいで選ぶメッセージの ID（capped: 上限で切ったか）. */
+final case class MessageIdsDto(ids: List[UUID], capped: Boolean) derives Encoder.AsObject, Decoder
+
 final case class UpdatedDto(count: Int) derives Encoder.AsObject, Decoder
 
 final case class UploadDto(id: UUID, filename: String, contentType: String, size: Long) derives Encoder.AsObject,

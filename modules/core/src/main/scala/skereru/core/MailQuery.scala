@@ -2,7 +2,7 @@ package skereru.core
 
 /**
  * 画面・API の検索の構文（Gmail に近い）。
- * from:a to:b subject:c has:attachment is:unread is:read is:starred is:snoozed in:受信トレイ before:2024-01-01 after:2024-01-01 larger:1M smaller:100K と自由な語。
+ * from:a to:b subject:c has:attachment is:unread is:read is:starred is:unstarred is:snoozed in:受信トレイ before:2024-01-01 after:2024-01-01 larger:1M smaller:100K と自由な語。
  */
 final case class MailQuery(
   words: List[String],
@@ -53,6 +53,7 @@ object MailQuery {
                 case "unread" => m.copy(unread = Some(true))
                 case "read" => m.copy(unread = Some(false))
                 case "starred" => m.copy(starred = Some(true))
+                case "unstarred" => m.copy(starred = Some(false))
                 case "snoozed" => m.copy(snoozed = Some(true))
                 case _ => m.copy(words = m.words :+ t)
               }

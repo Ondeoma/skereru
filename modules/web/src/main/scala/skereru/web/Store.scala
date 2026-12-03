@@ -88,9 +88,8 @@ object Store {
   /** スヌーズする（日時を選んでもらう）. 終わったら after. */
   def snooze(ids: List[java.util.UUID])(after: () => Unit): Unit =
     if (ids.nonEmpty) When.pick("スヌーズ（この日時まで一覧から隠し、受信トレイに戻します）") { t =>
-      Toasts.report(Api.post[UpdatedDto](
-        "/api/messages/snooze",
-        io.circe.syntax.EncoderOps(SnoozeReq(ids, Some(t))).asJson
+      Toasts.report(Api.chunked(ids)(g =>
+        Api.post[UpdatedDto]("/api/messages/snooze", io.circe.syntax.EncoderOps(SnoozeReq(g, Some(t))).asJson)
       )) {
         _ =>
           Toasts.withAction(s"${When.label(t.toDate)} までスヌーズしました", "元に戻す", Some(8000))(unsnooze(ids))
@@ -99,9 +98,8 @@ object Store {
     }
 
   def unsnooze(ids: List[java.util.UUID]): Unit =
-    Toasts.report(Api.post[UpdatedDto](
-      "/api/messages/snooze",
-      io.circe.syntax.EncoderOps(SnoozeReq(ids, None)).asJson
+    Toasts.report(Api.chunked(ids)(g =>
+      Api.post[UpdatedDto]("/api/messages/snooze", io.circe.syntax.EncoderOps(SnoozeReq(g, None)).asJson)
     )) { _ =>
       Toasts.show("スヌーズを解除しました"); changed()
     }

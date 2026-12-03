@@ -31,6 +31,7 @@ final class MailRoutes(svc: MailService,
     case req @ DELETE -> Root / "api" / "mailboxes" / UuidVar(id) => deleteMailbox(req, id)
     case req @ POST -> Root / "api" / "mailboxes" / UuidVar(id) / "empty" => postMailboxEmpty(req, id)
     case req @ GET -> Root / "api" / "messages" => getMessages(req)
+    case req @ GET -> Root / "api" / "messages" / "ids" => getMessageIds(req)
     case req @ GET -> Root / "api" / "messages" / UuidVar(id) => getMessage(req, id)
     case req @ GET -> Root / "api" / "messages" / UuidVar(id) / "thread" => getMessageThread(req, id)
     case req @ GET -> Root / "api" / "messages" / UuidVar(id) / "html" => getMessageHtml(req, id)
@@ -101,6 +102,16 @@ final class MailRoutes(svc: MailService,
         param(req, "q").getOrElse(""),
         intParam(req, "offset", 0, 1_000_000),
         math.max(1, intParam(req, "limit", 50, 200))
+      ))
+    )
+
+  /** 一覧と同じ条件（mailboxId・q）のメッセージの ID（ページをまたいで選ぶ）. */
+  private def getMessageIds(req: Request[IO]): IO[Response[IO]] =
+    authed(req)(s =>
+      okJson(svc.listIds(
+        s,
+        param(req, "mailboxId").flatMap(x => scala.util.Try(java.util.UUID.fromString(x)).toOption),
+        param(req, "q").getOrElse("")
       ))
     )
 

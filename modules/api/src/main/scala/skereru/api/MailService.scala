@@ -56,27 +56,34 @@ final class MailService(mail: MailStore,
     mail.ensureDefaults(userId) *>
       mail.mailboxDtos(userId).map(_.sortBy(b => (b.specialUse.flatMap(order.get).getOrElse(100), b.name.toLowerCase)))
 
-  def list(s: AuthSession, mailboxId: Option[UUID], q: String, offset: Int, limit: Int): Res[MessageListDto] =
+  /** 一覧の対象のメールボックスを確かめ、スレッドにまとめるかを返す（下書き・送信済みはまとめない）。 */
+  private def listMode(s: AuthSession, mailboxId: Option[UUID]): Res[Boolean] =
     for {
       settings <- users.settings(s.user.id)
       box <- mailboxId.traverse(id => mail.mailbox(id))
-      r <- box match {
-        case Some(None) => IO.pure(Left(AppError(ErrorCode.MailboxNotFound)))
-        case Some(Some(b)) if b.userId != s.user.id => IO.pure(Left(AppError(ErrorCode.MailboxNotFound)))
-        case _ =>
-          // 下書き・送信済みはスレッドにまとめない
-          val conv = settings.conversationView &&
-            !box.flatten.exists(b => b.specialUse.exists(Set(SpecialUse.Drafts, SpecialUse.Sent)))
-          mail.list(s.user.id, mailboxId, MailQuery.parse(q), conv, offset, limit, Op.zone(s.user.timezone))
-            .map((rows, total) =>
-              Right(MessageListDto(
-                rows.map((m, n) => summary(m, n)),
-                total,
-                offset
-              ))
-            )
-      }
-    } yield r
+    } yield box match {
+      case Some(None) => Left(AppError(ErrorCode.MailboxNotFound))
+      case Some(Some(b)) if b.userId != s.user.id => Left(AppError(ErrorCode.MailboxNotFound))
+      case _ =>
+        Right(settings.conversationView &&
+          !box.flatten.exists(b => b.specialUse.exists(Set(SpecialUse.Drafts, SpecialUse.Sent))))
+    }
+
+  def list(s: AuthSession, mailboxId: Option[UUID], q: String, offset: Int, limit: Int): Res[MessageListDto] =
+    listMode(s, mailboxId).flatMap(_.flatTraverse { conv =>
+      mail.list(s.user.id, mailboxId, MailQuery.parse(q), conv, offset, limit, Op.zone(s.user.timezone))
+        .map((rows, total) => Right(MessageListDto(rows.map((m, n) => summary(m, n)), total, offset)))
+    })
+
+  /** ページをまたいで選ぶときの、一覧と同じ条件のメッセージの ID（MaxSelectAll 件まで）。 */
+  def listIds(s: AuthSession, mailboxId: Option[UUID], q: String): Res[MessageIdsDto] =
+    listMode(s, mailboxId).flatMap(_.flatTraverse { conv =>
+      mail.listIds(s.user.id, mailboxId, MailQuery.parse(q), conv, MaxSelectAll + 1, Op.zone(s.user.timezone))
+        .map(ids => Right(MessageIdsDto(ids.take(MaxSelectAll), ids.size > MaxSelectAll)))
+    })
+
+  /** ページをまたいで選べる数の上限。 */
+  private val MaxSelectAll = 10_000
 
   def load(userId: UUID, id: UUID): Res[(MsgMeta, Array[Byte])] =
     mail.find(userId, id).flatMap {

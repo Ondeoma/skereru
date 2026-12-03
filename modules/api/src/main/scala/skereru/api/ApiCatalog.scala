@@ -18,6 +18,7 @@ object ApiCatalog {
       "/api/messages?mailboxId=&q=&offset=&limit=",
       "メッセージの一覧・検索（q: from: to: subject: has:attachment is:unread is:starred in: before: after: larger: smaller: と自由な語）"
     ),
+    Endpoint("GET", "/api/messages/ids?mailboxId=&q=", "一覧と同じ条件のメッセージの ID（{ids, capped}。1万件まで。ページをまたいで選ぶ）"),
     Endpoint("GET", "/api/messages/{messageId}", "メッセージの詳細（本文・添付の一覧・送信ドメイン認証の結果）"),
     Endpoint("GET", "/api/messages/{messageId}/thread?markRead=true", "スレッド（会話）"),
     Endpoint("GET", "/api/messages/{messageId}/raw", "メッセージの元のデータ（.eml）"),

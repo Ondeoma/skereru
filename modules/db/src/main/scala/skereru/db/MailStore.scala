@@ -363,15 +363,8 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
     (if includeTrash then Fragment.empty else fr"and coalesce(b.special_use, '') not in ('trash', 'junk')") ++
     fr"order by m.internal_date, m.uid limit 200").query[MsgMeta].to[List])
 
-  /** 一覧（mailboxId か、全体の検索）。conversation のときはスレッドごとに最新の1通（と件数）。 */
-  def list(userId: UUID,
-           mailboxId: Option[UUID],
-           q: MailQuery,
-           conversation: Boolean,
-           offset: Int,
-           limit: Int,
-           zone: ZoneId)
-    : IO[(List[(MsgMeta, Int)], Int)] = tx {
+  /** 一覧・ID の一覧に共通の条件（mailboxId か、全体の検索）。 */
+  private def listWhere(userId: UUID, mailboxId: Option[UUID], q: MailQuery, zone: ZoneId): Fragment = {
     def day(d: java.time.LocalDate) = d.atStartOfDay(zone).toInstant
     val inBox: Option[Fragment] = q.in.map { n =>
       val name = SpecialUse.all.find(u => SpecialUse.label(u) == n || u.equalsIgnoreCase(n))
@@ -411,7 +404,19 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
         Some(if q.snoozed.contains(true) then fr"m.snoozed_until is not null" else fr"m.snoozed_until is null"),
         Some(fr"not ('\Deleted' = any(m.flags))")
       ).flatten
-    val where = Sql.whereAnd(conds)
+    Sql.whereAnd(conds)
+  }
+
+  /** 一覧（mailboxId か、全体の検索）。conversation のときはスレッドごとに最新の1通（と件数）。 */
+  def list(userId: UUID,
+           mailboxId: Option[UUID],
+           q: MailQuery,
+           conversation: Boolean,
+           offset: Int,
+           limit: Int,
+           zone: ZoneId)
+    : IO[(List[(MsgMeta, Int)], Int)] = tx {
+    val where = listWhere(userId, mailboxId, q, zone)
     if conversation then {
       val base = fr"select" ++ cols ++
         fr", count(*) over (partition by m.thread_id)::int as n, row_number() over (partition by m.thread_id order by m.internal_date desc, m.uid desc) as rn from message m" ++
@@ -434,6 +439,21 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
           .query[(MsgMeta, Int)].to[List]
         total <- (fr"select count(*)::int from message m" ++ where).query[Int].unique
       } yield (rows, total)
+  }
+
+  /**
+   * 一覧と同じ条件・並びのメッセージの ID（ページをまたいで選ぶ）。conversation のときはスレッドごとに最新の1通。
+   * limit 件まで。
+   */
+  def listIds(userId: UUID, mailboxId: Option[UUID], q: MailQuery, conversation: Boolean, limit: Int, zone: ZoneId)
+    : IO[List[UUID]] = tx {
+    val where = listWhere(userId, mailboxId, q, zone)
+    if conversation then
+      (fr"select id from (select m.id, m.internal_date, m.uid, row_number() over (partition by m.thread_id order by m.internal_date desc, m.uid desc) as rn from message m" ++
+        where ++ fr") t where t.rn = 1 order by t.internal_date desc, t.uid desc limit $limit").query[UUID].to[List]
+    else
+      (fr"select m.id from message m" ++ where ++ fr"order by m.internal_date desc, m.uid desc limit $limit")
+        .query[UUID].to[List]
   }
 
   /** メッセージのフラグをまとめて変える（画面・API 向け。メールボックスごとに MODSEQ を進める）。 */

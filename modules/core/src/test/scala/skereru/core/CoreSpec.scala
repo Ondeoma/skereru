@@ -326,6 +326,10 @@ class CoreSpec extends munit.FunSuite {
   }
 
   test("検索の構文") {
+    assertEquals(
+      (MailQuery.parse("is:starred").starred, MailQuery.parse("is:unstarred").starred),
+      (Some(true), Some(false))
+    )
     val q = MailQuery.parse("from:taro subject:\"月次 報告\" is:unread has:attachment larger:2M after:2026/01/01 請求書")
     assertEquals(q.from, List("taro")); assertEquals(q.subject, List("月次 報告"))
     assertEquals(q.unread, Some(true)); assertEquals(q.hasAttachment, Some(true))

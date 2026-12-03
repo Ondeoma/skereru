@@ -200,77 +200,113 @@ final class Importer(mail: MailStore,
       } *> notify(job.userId)
     })
 
+  /**
+   * IMAP のすべてのフォルダを取り込む. Gmail などは、長くつないでいると「BYE System Error」などで接続を切ることがあるので、
+   * 切れたら少し待ってつなぎ直し、フォルダごとに覚えておいた UID の続きから取り込む. 進まないまま何度も切れたら失敗にする.
+   */
   private def runImap(job: ImapJob, src: ImapSource): IO[Unit] = Dispatcher.sequential[IO].use(d =>
-    IO.blocking(withStore(src) { st =>
-      import jakarta.mail.*
-      val boxes = new Boxes(job.userId)
+    IO.blocking {
       val b = new Bridge(d)
       def run[A](io: IO[A]): A = b.run(io)
       def cancelled = run(store.status(job.id)).contains("cancelled")
-      val folders = st.getDefaultFolder.list("*").toList
-      val plans = folders.map { f =>
-        val attrs = f match {
-          case i: org.eclipse.angus.mail.imap.IMAPFolder => i.getAttributes.toSet
-          case _ => Set.empty[String]
+      val resume = new Importer.Resume
+      Importer.retrying(
+        () => resume.processed,
+        () => cancelled,
+        Importer.backoff,
+        (n, e, wait) => {
+          log(s"取り込み ${job.id}: 接続が切れました（${Importer.reason(e)}）. ${wait.toSeconds} 秒後につなぎ直します（$n 回目）")
+          // 待っている間も、ほかのノードに引き取られないよう生きていることを知らせる
+          var left = wait
+          while left > Duration.Zero && !cancelled do {
+            run(store.progress(job.id, 0, 0, 0))
+            val step = left.min(30.seconds)
+            Thread.sleep(step.toMillis)
+            left -= step
+          }
         }
-        f -> MailImport.imapFolder(f.getFullName, f.getSeparator, attrs)
+      )(withStore(src)(st => importFolders(job, st, resume, b, () => cancelled)))
+    }
+  )
+
+  /** つながっている IMAP のフォルダを順に取り込む（resume に、終えたフォルダと次の UID を覚える）. */
+  private def importFolders(job: ImapJob,
+                            st: jakarta.mail.Store,
+                            resume: Importer.Resume,
+                            b: Bridge,
+                            cancelled: () => Boolean): Unit = {
+    import jakarta.mail.*
+    def run[A](io: IO[A]): A = b.run(io)
+    val boxes = new Boxes(job.userId)
+    val folders = st.getDefaultFolder.list("*").toList
+    val plans = folders.map { f =>
+      val attrs = f match {
+        case i: org.eclipse.angus.mail.imap.IMAPFolder => i.getAttributes.toSet
+        case _ => Set.empty[String]
       }
-      // 「すべてのメール」は最後に（ほかのフォルダで取り込んでいないもの＝アーカイブだけを取り込む）
-      val ordered = plans.filter(_._2 != ImapFolderPlan.AllMail) ++ plans.filter(_._2 == ImapFolderPlan.AllMail)
-      ordered.foreach {
-        (f, plan) =>
-          {
-            val (target, onlyIfNew) = plan match {
-              case ImapFolderPlan.Into(t) => (Some(t), false)
-              case ImapFolderPlan.AllMail => (Some(ImportTarget.Special(SpecialUse.Archive)), true)
-              case ImapFolderPlan.Skip => (None, false)
-            }
-            target.foreach { t =>
-              if (f.getType & Folder.HOLDS_MESSAGES) != 0 && !cancelled then {
-                f.open(Folder.READ_ONLY)
-                try {
-                  run(store.progress(job.id, 0, 0, 0, Some(f.getFullName)))
-                  val total = f.getMessageCount
-                  var i = 1
-                  while i <= total && !cancelled do {
-                    val batch = f.getMessages(i, math.min(total, i + 49))
+      f -> MailImport.imapFolder(f.getFullName, f.getSeparator, attrs)
+    }
+    // 「すべてのメール」は最後に（ほかのフォルダで取り込んでいないもの＝アーカイブだけを取り込む）
+    val ordered = plans.filter(_._2 != ImapFolderPlan.AllMail) ++ plans.filter(_._2 == ImapFolderPlan.AllMail)
+    ordered.foreach {
+      (f, plan) =>
+        {
+          val (target, onlyIfNew) = plan match {
+            case ImapFolderPlan.Into(t) => (Some(t), false)
+            case ImapFolderPlan.AllMail => (Some(ImportTarget.Special(SpecialUse.Archive)), true)
+            case ImapFolderPlan.Skip => (None, false)
+          }
+          val name = f.getFullName
+          target.filterNot(_ => resume.done(name)).foreach { t =>
+            if (f.getType & Folder.HOLDS_MESSAGES) != 0 && !cancelled() then {
+              f.open(Folder.READ_ONLY)
+              try {
+                val uf = f.asInstanceOf[UIDFolder]
+                run(store.progress(job.id, 0, 0, 0, Some(name)))
+                // 前に切れたところ（覚えておいた UID）の続きから. 「n:*」は n より大きい UID がなくても最後の1通を返すので除く
+                val from = resume.nextUid(name)
+                val msgs = uf.getMessagesByUID(from, UIDFolder.MAXUID).filter(m => uf.getUID(m) >= from)
+                msgs.grouped(50).foreach { batch =>
+                  if !cancelled() then {
                     val fp = new FetchProfile()
                     fp.add(FetchProfile.Item.FLAGS); fp.add(FetchProfile.Item.SIZE);
                     fp.add(UIDFolder.FetchProfileItem.UID)
                     f.fetch(batch, fp)
                     var (ok, dup, bad) = (0, 0, 0)
-                    batch.foreach { m =>
-                      val outcome =
-                        if m.getSize > cfg.maxMessageBytes then ImportOutcome.TooLarge
-                        else {
-                          val out = new ByteArrayOutputStream(math.max(1024, m.getSize))
-                          m.writeTo(out)
-                          val p = Placement(List(t), m.isSet(Flags.Flag.SEEN), m.isSet(Flags.Flag.FLAGGED))
-                          run(importOne(
-                            job.userId,
-                            out.toByteArray,
-                            boxes,
-                            p,
-                            Option(m.getReceivedDate).map(_.toInstant),
-                            onlyIfNew
-                          ))
+                    try {
+                      batch.foreach { m =>
+                        val outcome =
+                          if m.getSize > cfg.maxMessageBytes then ImportOutcome.TooLarge
+                          else {
+                            val out = new ByteArrayOutputStream(math.max(1024, m.getSize))
+                            m.writeTo(out)
+                            val p = Placement(List(t), m.isSet(Flags.Flag.SEEN), m.isSet(Flags.Flag.FLAGGED))
+                            run(importOne(
+                              job.userId,
+                              out.toByteArray,
+                              boxes,
+                              p,
+                              Option(m.getReceivedDate).map(_.toInstant),
+                              onlyIfNew
+                            ))
+                          }
+                        outcome match {
+                          case ImportOutcome.Imported => ok += 1
+                          case ImportOutcome.Duplicate => dup += 1
+                          case _ => bad += 1
                         }
-                      outcome match {
-                        case ImportOutcome.Imported => ok += 1
-                        case ImportOutcome.Duplicate => dup += 1
-                        case _ => bad += 1
+                        resume.advance(name, uf.getUID(m))
                       }
-                    }
-                    run(store.progress(job.id, ok, dup, bad) *> notify(job.userId).whenA(ok > 0))
-                    i += 50
+                    } finally run(store.progress(job.id, ok, dup, bad) *> notify(job.userId).whenA(ok > 0))
                   }
-                } finally f.close(false)
-              }
+                }
+                if !cancelled() then resume.finish(name)
+              } finally scala.util.Try(f.close(false))
             }
           }
-      }
-    })
-  )
+        }
+    }
+  }
 
   /** host の IP のうち、つないでよいもの（OUTBOUND_ALLOW_PRIVATE なら内部も可）。内部のアドレスが1つでも混ざっていれば Left。 */
   private def resolve(host: String): Either[String, InetAddress] = {
@@ -317,6 +353,65 @@ final class Importer(mail: MailStore,
 }
 
 object Importer {
+
+  /** 進まないまま接続が切れてよい回数（それを超えたら失敗にする）. */
+  val MaxRetries = 8
+
+  /** n 回目につなぎ直すまでの待ち時間（15 秒から倍に増やし、5 分まで）. */
+  def backoff(n: Int): FiniteDuration = (15L << math.min(n - 1, 5)).seconds.min(5.minutes)
+
+  /**
+   * f を実行し、つなぎ直せば続けられる失敗（retryable）なら、待ってやり直す. 前の試みより進んでいれば失敗の回数を数え直し、
+   * 進まないまま MaxRetries 回を超えたら、その失敗を投げる. stop が true になったら（取り消し）やり直さずに終える.
+   * onWait（n 回目, 失敗, 待ち時間）が待つ.
+   */
+  def retrying(progress: () => Long,
+               stop: () => Boolean,
+               wait: Int => FiniteDuration,
+               onWait: (Int, Throwable, FiniteDuration) => Unit)(f: => Unit): Unit = {
+    var failures = 0
+    var finished = false
+    while !finished do {
+      val before = progress()
+      try { f; finished = true }
+      catch {
+        case e: Throwable if retryable(e) && !stop() =>
+          failures = if progress() > before then 1 else failures + 1
+          if failures > MaxRetries then throw e
+          onWait(failures, e, wait(failures))
+          finished = stop()
+      }
+    }
+  }
+
+  /** つなぎ直したときの続きの位置（終えたフォルダと、フォルダごとの次の UID）. */
+  final class Resume {
+    private val doneSet = scala.collection.mutable.Set.empty[String]
+    private val next = scala.collection.mutable.Map.empty[String, Long]
+    private var count = 0L
+
+    /** 取り込んだ（重複・失敗も含む）通数. つなぎ直す前と比べて、進んだかを見る. */
+    def processed: Long = count
+    def done(folder: String): Boolean = doneSet(folder)
+    def nextUid(folder: String): Long = next.getOrElse(folder, 1L)
+    def advance(folder: String, uid: Long): Unit = { next(folder) = uid + 1; count += 1 }
+    def finish(folder: String): Unit = doneSet += folder
+  }
+
+  /** 接続が切れたなど、つなぎ直せば続けられる失敗か（ログインの失敗・接続先の誤りは除く）. */
+  def retryable(e: Throwable): Boolean = e match {
+    case _: jakarta.mail.AuthenticationFailedException => false
+    case _: IllegalArgumentException => false
+    case _: java.net.UnknownHostException => false
+    case _: jakarta.mail.FolderClosedException | _: jakarta.mail.StoreClosedException => true
+    case _: java.io.IOException => true
+    case e: jakarta.mail.MessagingException =>
+      Option(e.getNextException).exists(retryable) ||
+      Option(e.getMessage).exists(m => m.contains("BYE") || m.toLowerCase.contains("connection"))
+    case _: org.eclipse.angus.mail.iap.ConnectionException => true
+    case e: org.eclipse.angus.mail.iap.ProtocolException => e.getResponse != null && e.getResponse.isBYE
+    case e => Option(e.getCause).exists(c => c != e && retryable(c))
+  }
 
   /** [4バイトの長さ（ビッグエンディアン）][本体] の並びを分ける。形が正しくなければ None。 */
   def unframe(b: Array[Byte]): Option[List[Array[Byte]]] = {

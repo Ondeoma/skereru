@@ -168,6 +168,11 @@ table.list th { font-size: .78rem; color: var(--muted); font-weight: 600; backgr
 @media (min-width: 721px) {
   .only-sp { display: none !important; }
 }
+@media (max-width: 720px) {
+  .only-pc { display: none !important; }
+}
+/* 境目をドラッグして幅を変えている間（文字を選択しない・カーソルを保つ） */
+body.resizing { cursor: col-resize; user-select: none; }
 
 .modal.wide { max-width: 860px; }
 .modal.xwide { max-width: 1180px; }

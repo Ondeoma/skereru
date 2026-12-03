@@ -29,6 +29,7 @@ val routes: PathPatternRoutes = List(
 
 def mounted(s: State): Unit = {
   Fallback.install(routes)
+  SideWidth()
   Shortcuts.install()
   Notify.install()
   // ユーザーのメニューは、メニューとボタンの外をクリックしたとき（v-click-outside）・Esc キーで閉じる
@@ -141,6 +142,7 @@ def go(b: MailboxDto): Unit = { Store.nav := false; Router.go("/mail/" + Store.b
       </a>
       <div class="quota"><div class="bar"><div :style="usageBar"></div></div><div class="muted small">{{ usage }}</div></div>
     </nav>
+    <div v-if="loggedIn" class="grip only-pc" title="ドラッグでサイドバーの幅を変える（ダブルクリックで元に戻す）" @pointerdown="SideWidth.start(event)" @dblclick="SideWidth.reset()"></div>
     <div v-if="Store.nav" class="scrim only-sp" @click="Store.nav := false"></div>
     <main>
       <RouterComponent v-if="s.ready" :routes="routes" />
@@ -188,8 +190,12 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
 .menu a:hover { background: var(--hover); text-decoration: none; }
 .who { padding: .5rem .7rem .7rem; border-bottom: 1px solid var(--line); margin-bottom: .3rem; }
 .layout { display: flex; min-height: calc(100vh - var(--header)); }
-.side { width: 248px; flex: none; padding: .7rem .5rem; position: sticky; top: var(--header); height: calc(100vh - var(--header)); overflow-y: auto;
+.side { width: var(--side-w, 248px); flex: none; padding: .7rem .5rem; position: sticky; top: var(--header); height: calc(100vh - var(--header)); overflow-y: auto;
   display: flex; flex-direction: column; gap: 1px; }
+/* サイドバーの右の境目（ドラッグで幅を変える） */
+.grip { flex: none; width: 7px; margin: 0 -3px 0 -4px; position: sticky; top: var(--header); height: calc(100vh - var(--header));
+  cursor: col-resize; z-index: 5; touch-action: none; border-left: 3px solid transparent; transition: border-color .15s; }
+.grip:hover { border-left-color: var(--line); }
 .compose { margin: .2rem .3rem .9rem; padding: .85rem 1.3rem; border-radius: 16px; background: var(--accent-weak); border: none; color: var(--fg);
   font-weight: 600; font-size: .95rem; align-self: flex-start; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .compose:hover { box-shadow: var(--shadow); background: var(--accent-weak); }

@@ -45,7 +45,8 @@ class MessageIdsSpec extends ApiTestEnv {
       assert(!ids.capped)
       // 一覧と同じ並び
       assertEquals(ids.ids, list._2.as[MessageListDto].toOption.get.items.map(_.id))
-      assertEquals(starred._2.as[MessageIdsDto].toOption.get.ids, List(made.head))
+      // テストの DB には前の実行の下書きも残るので、このテストで作ったものだけで確かめる
+      assertEquals(starred._2.as[MessageIdsDto].toOption.get.ids.filter(made.contains), List(made.head))
       val un = unstarred._2.as[MessageIdsDto].toOption.get.ids
       assert(!un.contains(made.head) && made.tail.forall(un.contains), un)
       assertEquals(ng._1, Status.NotFound)

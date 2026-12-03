@@ -221,7 +221,7 @@ def stat(s: State, f: StatsDto => String) = s.stats.mapC(_.map(f).getOrElse("…
             <thead><tr><th></th><th>種類</th><th>名前</th><th>値</th><th>用途</th></tr></thead>
             <tbody>
               <tr v-for="r in x._2">
-                <td>{{ okMark(r) }}</td><td>{{ r.kind }}</td><td><code>{{ r.name }}</code></td>
+                <td>{{ okMark(r) }}</td><td>{{ r.kind }}</td><td class="name"><code>{{ r.name }}</code></td>
                 <td><code class="val" @click="Dom.copy(r.value)" title="クリックでコピー">{{ r.value }}</code>
                   <div v-if="r.actual.isDefined &amp;&amp; !r.ok.contains(true)" class="muted small">今の値: {{ r.actual.getOrElse("") }}</div></td>
                 <td class="small">{{ r.purpose }}</td>
@@ -441,7 +441,8 @@ def stat(s: State, f: StatsDto => String) = s.stats.mapC(_.map(f).getOrElse("…
 .num { font-size: 1.6rem; font-weight: 700; }
 .filter { margin: .8rem 0; }
 .q { width: 8rem; }
-.dns code { word-break: break-all; }
+.dns td.name { white-space: nowrap; }
+.dns code.val, .dns td .small { word-break: break-all; }
 tr.warn td { color: var(--danger); }
 .val { cursor: copy; background: var(--side); padding: .1rem .3rem; border-radius: 4px; }
 .keytext { background: var(--side); padding: .3rem .5rem; border-radius: 5px; word-break: break-all; font-size: .8rem; }

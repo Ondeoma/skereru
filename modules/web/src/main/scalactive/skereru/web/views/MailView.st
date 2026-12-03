@@ -12,6 +12,8 @@ case class State(list: RV[List[MessageSummaryDto]] = RV(Nil),
                  total: RV[Int] = RV(0),
                  offset: RV[Int] = RV(0),
                  selected: RV[List[String]] = RV(Nil),
+                 // 最後にチェックを押したメール（Shift を押しながら押すと、ここからの範囲をまとめて選ぶ）
+                 anchor: RV[Option[String]] = RV(None),
                  loading: RV[Boolean] = RV(true),
                  key: RV[String] = RV(""),
                  cursor: RV[Int] = RV(-1),
@@ -31,7 +33,7 @@ def route(): (Option[MailboxDto], String, Boolean) = {
 def load(s: State): Unit = {
   val (box, q, isSearch) = route()
   val key = box.map(_.id.toString).getOrElse("") + "|" + q
-  if (key != s.key.v) { s.offset := 0; s.selected := Nil; s.key := key }
+  if (key != s.key.v) { s.offset := 0; s.selected := Nil; s.anchor := None; s.key := key }
   if (box.isEmpty && !isSearch) { s.loading := false; s.list := Nil; s.total := 0 }
   else {
     pageTitle(box.map(Store.boxLabel).getOrElse(listTitle(q)))
@@ -137,6 +139,21 @@ def open(m: MessageSummaryDto): Unit =
   else Router.go(s"/m/${m.id}")
 
 def toggle(s: State, id: String, on: Boolean): Unit = s.selected := (if (on) (s.selected.v :+ id).distinct else s.selected.v.filterNot(_ == id))
+
+/** チェックを押した. Shift を押しながらなら、前に押したメールからこのメールまでを、押したチェックと同じ状態にする（Gmail と同じ）. */
+def check(s: State, id: String, e: dom.Event): Unit = {
+  val on = Dom.checked(e)
+  val shift = e.asInstanceOf[dom.MouseEvent].shiftKey
+  val order = s.list.v.map(_.id.toString)
+  val range = s.anchor.v.filter(_ => shift).map(order.indexOf).filter(_ >= 0).zip(Some(order.indexOf(id)).filter(_ >= 0)).map {
+    (a, b) => order.slice(math.min(a, b), math.max(a, b) + 1)
+  }
+  range match {
+    case Some(ids) => s.selected := (if (on) (s.selected.v ++ ids).distinct else s.selected.v.filterNot(ids.contains))
+    case None => toggle(s, id, on)
+  }
+  s.anchor := Some(id)
+}
 def isSel(s: State, id: String) = s.selected.mapC(_.contains(id))
 
 def who(m: MessageSummaryDto): String =
@@ -191,7 +208,7 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
     <h1 class="title only-sp">{{ title }}</h1>
     <div class="list">
       <div v-for="m in s.list" :key="m.id" :class="rowClassAt(s, m)" @click="open(m)">
-        <span class="cell" @click.stop="()"><input type="checkbox" title="選ぶ（まとめて操作する）" :checked="isSel(s, m.id.toString)" @change="toggle(s, m.id.toString, Dom.checked(event))"></span>
+        <span class="cell" @click.stop="()"><input type="checkbox" title="選ぶ（まとめて操作する）" :checked="isSel(s, m.id.toString)" @click="check(s, m.id.toString, event)"></span>
         <button :class='if (m.flagged) "ghost star on" else "ghost star"' :title='if (m.flagged) "スターを外す" else "スターを付ける（あとで見返す印）"' @click.stop="star(s, m)">{{ if (m.flagged) "★" else "☆" }}</button>
         <span class="from">{{ who(m) }}<span v-if="m.threadCount > 1" class="n">{{ m.threadCount }}</span></span>
         <span class="subj">

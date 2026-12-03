@@ -35,7 +35,12 @@ final class ImportRoutes(importer: Importer,
     case req @ POST -> Root / "api" / "imports" / UuidVar(id) / "messages" => postImportMessages(req, id)
     case req @ POST -> Root / "api" / "imports" / UuidVar(id) / "finish" => postImportFinish(req, id)
     case req @ POST -> Root / "api" / "imports" / UuidVar(id) / "cancel" => postImportCancel(req, id)
+    case req @ POST -> Root / "api" / "imports" / "tidy-gmail" => postTidyGmail(req)
   }
+
+  /** 前の版で日本語の Gmail のラベルがつながってできたフォルダを整理する. */
+  private def postTidyGmail(req: Request[IO]): IO[Response[IO]] =
+    sessionOnly(req)(s => importer.tidyGmailFolders(s.user.id).flatMap(Ok(_)))
 
   private def getExport(req: Request[IO]): IO[Response[IO]] =
     sessionOnly(req)(s =>

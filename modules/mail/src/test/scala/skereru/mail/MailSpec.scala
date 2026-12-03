@@ -433,6 +433,31 @@ class MailSpec extends CatsEffectSuite {
     } yield ()
   }
 
+  withEnv("取り込み: 前の版で日本語の Gmail のラベルがつながってできたフォルダを、ラベルのとおりに整理する") { e =>
+    val user = e.carol._1
+    val broken = "アーカイブ済み,未読,スター付き,整理テスト"
+    val msg =
+      s"From: x@example.org\nTo: carol@example.org\nSubject: tidy\nMessage-ID: <tidy-${UUID.randomUUID()}@example.org>\n\nhello\n"
+        .getBytes(StandardCharsets.UTF_8)
+    val boxes = new e.importer.Boxes(user)
+    for {
+      out <-
+        e.importer.importOne(user, msg, boxes, Placement(List(ImportTarget.Folder(broken)), true, false), None, false)
+      _ = assertEquals(out, ImportOutcome.Imported)
+      r <- e.importer.tidyGmailFolders(user)
+      _ = assert(r.folders >= 1 && r.messages >= 1, r)
+      gone <- e.mail.mailboxByName(user, broken)
+      _ = assert(gone.isEmpty, "つながったフォルダが残っている")
+      work <- e.mail.mailboxByName(user, "整理テスト")
+      list <- e.mail.list(user, work.map(_.id), MailQuery.parse(""), false, 0, 10, e.cfg.zone)
+      m = list._1.map(_._1).find(_.subject == "tidy").getOrElse(fail("ラベルのフォルダに移っていない"))
+      _ = assert(m.flags.contains(Flag.Flagged) && !m.flags.contains(Flag.Seen), m.flags)
+      // 2回目は何もしない
+      again <- e.importer.tidyGmailFolders(user)
+      _ = assertEquals(again, skereru.shared.TidyGmailDto(0, 0))
+    } yield ()
+  }
+
   test("取り込み: 送られたデータの分け方（形が正しくなければ受け付けない）") {
     val a = "abc".getBytes; val b = "hello".getBytes
     val framed =

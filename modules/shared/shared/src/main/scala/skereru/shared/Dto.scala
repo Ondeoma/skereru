@@ -429,6 +429,9 @@ final case class CreateApiKeyReq(name: String, scopes: List[String], expiresDays
     Decoder
 
 /** メールの取り込み（Gmail など）。kind: imap | file。status: queued | running | done | failed | cancelled. */
+/** 取り込み済みの Gmail のフォルダの整理の結果（消したフォルダの数・移したメールの数）. */
+final case class TidyGmailDto(folders: Int, messages: Int) derives Encoder.AsObject, Decoder
+
 final case class ImportJobDto(id: UUID,
                               kind: String,
                               status: String,

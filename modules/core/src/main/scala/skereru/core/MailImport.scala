@@ -27,18 +27,65 @@ object MailImport {
   /** 取り込んだフォルダの名前に使えない名前のときに入れる先。 */
   val Fallback = "取り込み"
 
-  /** X-Gmail-Labels（Google Takeout の mbox）を分ける。"a,b" と、カンマを含むラベルの "\"x,y\"" に対応する。 */
+  /**
+   * X-Gmail-Labels（Google Takeout の mbox）を分ける。"a,b" と、カンマを含むラベルの "\"x,y\"" に対応する。
+   * 日本語の Gmail はヘッダー全体を1つの符号化語（=?UTF-8?B?…?=）にするので、元の文字に戻してから分ける。
+   */
   def gmailLabels(raw: String): List[String] = {
     val out = scala.collection.mutable.ListBuffer.empty[String]
     val sb = new StringBuilder
     var quoted = false
-    raw.foreach {
+    Mime.decodeHeader(raw).foreach {
       case '"' => quoted = !quoted
       case ',' if !quoted => out += sb.toString; sb.clear()
       case c => sb.append(c)
     }
     out += sb.toString
-    out.toList.map(l => Mime.decodeHeader(l).trim).filter(_.nonEmpty)
+    out.toList.map(_.trim).filter(_.nonEmpty)
+  }
+
+  /** Gmail のシステムラベルの、表示の言語ごとの名前（日本語）→ 英語の名前。 */
+  private val SystemLabelNames = Map(
+    "受信トレイ" -> "inbox",
+    "送信済み" -> "sent",
+    "送信済みメール" -> "sent",
+    "下書き" -> "drafts",
+    "ゴミ箱" -> "trash",
+    "迷惑メール" -> "spam",
+    "スター付き" -> "starred",
+    "未読" -> "unread",
+    "開封済み" -> "opened",
+    "既読" -> "opened",
+    "重要" -> "important",
+    "アーカイブ済み" -> "archived",
+    "チャット" -> "chat"
+  )
+
+  /** ラベルの英語の小文字の名前（システムラベルは表示の言語によらず同じ名前に。カテゴリは "category"）。 */
+  private def canonical(label: String): String = {
+    val l = label.trim
+    if l.toLowerCase.startsWith("category ") || l.startsWith("カテゴリ") then "category"
+    else SystemLabelNames.getOrElse(l, l.toLowerCase)
+  }
+
+  /** Gmail のシステムラベル（状態や置き場所を表すもの。フォルダにしない）か。 */
+  def isGmailSystemLabel(label: String): Boolean = {
+    val c = canonical(label)
+    c == "category" || label.startsWith("IMAP_") || Set(
+      "unread",
+      "opened",
+      "starred",
+      "important",
+      "archived",
+      "inbox",
+      "sent",
+      "draft",
+      "drafts",
+      "trash",
+      "spam",
+      "chat",
+      "chats"
+    )(c)
   }
 
   /**
@@ -47,25 +94,22 @@ object MailImport {
    */
   def gmailPlacement(labels: List[String]): Placement = {
     val ls = labels.map(_.trim)
-    def has(l: String) = ls.exists(_.equalsIgnoreCase(l))
-    val seen = !has("Unread")
-    val flagged = has("Starred")
-    if has("Chat") || has("Chats") then Placement(Nil, seen, flagged)
-    else if has("Trash") then Placement(List(ImportTarget.Special(SpecialUse.Trash)), seen, flagged)
-    else if has("Spam") then Placement(List(ImportTarget.Special(SpecialUse.Junk)), seen, flagged)
+    val cs = ls.map(canonical)
+    def has(l: String) = cs.contains(l)
+    val seen = !has("unread")
+    val flagged = has("starred")
+    if has("chat") || has("chats") then Placement(Nil, seen, flagged)
+    else if has("trash") then Placement(List(ImportTarget.Special(SpecialUse.Trash)), seen, flagged)
+    else if has("spam") then Placement(List(ImportTarget.Special(SpecialUse.Junk)), seen, flagged)
     else {
-      val special = ls.flatMap(_.toLowerCase match {
+      val special = cs.flatMap(_ match {
         case "inbox" => Some(SpecialUse.Inbox)
         case "sent" => Some(SpecialUse.Sent)
         case "draft" | "drafts" => Some(SpecialUse.Drafts)
         case _ => None
       }).distinct.map(ImportTarget.Special(_))
       // 状態を表すだけのラベル（既読・重要・カテゴリなど）はフォルダにしない
-      val system =
-        Set("unread", "opened", "starred", "important", "archived", "inbox", "sent", "draft", "drafts", "trash", "spam")
-      val folders =
-        ls.filterNot(l => system(l.toLowerCase) || l.toLowerCase.startsWith("category ") || l.startsWith("IMAP_"))
-          .map(folderName(_, '/')).distinct.map(ImportTarget.Folder(_))
+      val folders = ls.filterNot(isGmailSystemLabel).map(folderName(_, '/')).distinct.map(ImportTarget.Folder(_))
       val targets = special ++ folders
       Placement(if targets.isEmpty then List(ImportTarget.Special(SpecialUse.Archive)) else targets, seen, flagged)
     }

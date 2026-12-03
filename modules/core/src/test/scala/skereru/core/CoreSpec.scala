@@ -504,6 +504,22 @@ class CoreSpec extends munit.FunSuite {
     )
     assertEquals(MailImport.gmailPlacement(List("Inbox", "Spam")).targets, List(ImportTarget.Special(SpecialUse.Junk)))
     assertEquals(MailImport.gmailPlacement(List("Chat")).targets, Nil)
+    // 日本語の Gmail: ヘッダー全体が1つの符号化語. システムラベルは日本語の名前
+    val ja = "=?UTF-8?B?" + java.util.Base64.getEncoder.encodeToString(
+      "アーカイブ済み,カテゴリ: 新着,重要,開封済み,未読,スター付き,仕事/案件".getBytes("UTF-8")
+    ) + "?="
+    val jl = MailImport.gmailLabels(ja)
+    assertEquals(jl, List("アーカイブ済み", "カテゴリ: 新着", "重要", "開封済み", "未読", "スター付き", "仕事/案件"))
+    val jp = MailImport.gmailPlacement(jl)
+    assertEquals(jp.targets, List(ImportTarget.Folder("仕事/案件")))
+    assert(jp.flagged && !jp.seen)
+    assertEquals(
+      MailImport.gmailPlacement(List("受信トレイ", "開封済み", "カテゴリ：ソーシャル")).targets,
+      List(ImportTarget.Special(SpecialUse.Inbox))
+    )
+    assertEquals(MailImport.gmailPlacement(List("送信済みメール")).targets, List(ImportTarget.Special(SpecialUse.Sent)))
+    assertEquals(MailImport.gmailPlacement(List("ゴミ箱", "重要")).targets, List(ImportTarget.Special(SpecialUse.Trash)))
+    assertEquals(MailImport.gmailPlacement(List("チャット")).targets, Nil)
     assertEquals(
       MailImport.imapFolder("[Gmail]/All Mail", '/', Set("\\All", "\\HasNoChildren")),
       ImapFolderPlan.AllMail

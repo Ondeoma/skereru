@@ -238,6 +238,15 @@ def cancelImport(s: State, j: ImportJobDto): Unit =
     Api.post[UpdatedDto](s"/api/imports/${j.id}/cancel").foreach(_ => loadImports(s))
   }
 
+/** 前の版で、日本語の Gmail のラベルがつながってできたフォルダ（「アーカイブ済み,重要,…」）を整理する. */
+def tidyGmail(): Unit =
+  Dialog.confirm("「アーカイブ済み,重要,開封済み」のように、Gmail のラベルがつながってできたフォルダを整理しますか？（メールはラベルのフォルダ・受信トレイ・アーカイブなどに移し、空になったフォルダを消します）", "整理する", danger = false) {
+    Toasts.report(Api.post[TidyGmailDto]("/api/imports/tidy-gmail")) { r =>
+      Toasts.show(if (r.folders == 0 && r.messages == 0) "整理するフォルダはありませんでした" else s"${r.folders} 個のフォルダを整理し、${r.messages} 通のメールを移しました")
+      Store.changed()
+    }
+  }
+
 def pickFiles(s: State, e: dom.Event): Unit = {
   val input = e.target.asInstanceOf[dom.HTMLInputElement]
   val files = input.files
@@ -547,6 +556,12 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
           </tbody>
         </table>
         <p class="muted small">失敗は、大きすぎる（{{ maxMb }}MB を超える）・容量の上限を超えたメールです。</p>
+      </section>
+
+      <section class="panel">
+        <h2>Gmail のフォルダの整理</h2>
+        <p class="muted small">日本語の Gmail から取り込んだときに、「アーカイブ済み,重要,開封済み」のようにラベルがつながったフォルダができてしまった場合に使います。メールを本来のラベルのフォルダ・受信トレイ・アーカイブなどに移し、未読・スターの印を付け直して、空になったフォルダを消します。</p>
+        <div class="row"><button @click="tidyGmail()">フォルダを整理する</button></div>
       </section>
     </template>
 

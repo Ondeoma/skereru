@@ -162,6 +162,57 @@ final class Importer(mail: MailStore,
         }
     }
 
+  // ---------------------------------------------------------------- 取り込み済みのフォルダの整理
+
+  /**
+   * 前の版で、日本語の Gmail のラベルが1つにつながってできたフォルダ（「アーカイブ済み,重要,開封済み」など）を整理する。
+   * 名前をラベルに分け直して、今の版の取り込みと同じ置き場所（ラベルのフォルダ・受信トレイ・アーカイブなど）にメールを移し、
+   * 未読・スターの印を付け直して、空になったフォルダを消す。整理したフォルダの数と、移したメールの数を返す。
+   */
+  def tidyGmailFolders(userId: UUID): IO[TidyGmailDto] =
+    mail.mailboxes(userId).flatMap { all =>
+      val broken = all.filter(b =>
+        b.specialUse.isEmpty && b.name.contains(',') && {
+          val ls = MailImport.gmailLabels(b.name)
+          ls.size > 1 && ls.exists(MailImport.isGmailSystemLabel)
+        }
+      ).sortBy(b => -b.name.count(_ == '/')) // 子のフォルダから（親を消せるように）
+      val boxes = new Boxes(userId)
+      broken.traverse { b =>
+        val p = MailImport.gmailPlacement(MailImport.gmailLabels(b.name))
+        for {
+          uids <- mail.uidFlags(b.id).map(_.map(_.uid).toList)
+          metas <- mail.byUids(b.id, uids)
+          moved <-
+            if metas.isEmpty then IO.pure(0)
+            else
+              for {
+                _ <- mail.setFlags(
+                  userId,
+                  metas.map(_.id),
+                  if p.flagged then List("\\Flagged") else Nil,
+                  if p.seen then Nil else List("\\Seen")
+                )
+                // チャットなど置き場所のないものは、消さずにアーカイブへ
+                targets <- (if p.targets.isEmpty then List(ImportTarget.Special(SpecialUse.Archive)) else p.targets)
+                  .traverse(boxes(_))
+                // 移す先にすでに同じメールがあれば、複製しない
+                _ <- targets.traverse_(t =>
+                  metas.filterA(m => store.exists(userId, Some(t), m.blobId).map(!_)).flatMap(ms =>
+                    ms.map(_.uid).grouped(500).toList.traverse_(g => mail.copy(b.id, g, t, move = false))
+                  )
+                )
+                n <- mail.deleteMessages(userId, metas.map(_.id))
+              } yield n
+          // 子のフォルダ（整理の対象でないもの）が残っていれば、消せないのでそのまま
+          removed <- mail.deleteMailbox(userId, b.name).map(_.isRight)
+        } yield (if removed then 1 else 0, moved)
+      }.flatMap { rs =>
+        val dto = TidyGmailDto(rs.map(_._1).sum, rs.map(_._2).sum)
+        notify(userId).whenA(dto.messages > 0).as(dto)
+      }
+    }
+
   // ---------------------------------------------------------------- IMAP
 
   /** IMAP の取り込みを始める（ログインできるか先に確かめる。接続情報は暗号化して置き、終わったら消す）。 */

@@ -180,7 +180,7 @@ header a.logo { flex: none; text-decoration: none; }
 .mail-editor { display: flex; flex-direction: column; height: 100%; position: relative; border-radius: 6px; }
 /* ファイルをドラッグしている間（離すと添付する） */
 .mail-editor.dropping { outline: 2px dashed var(--accent); outline-offset: 2px; background: var(--accent-weak); }
-.mail-editor.dropping::after { content: "ここにドロップして添付"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+.mail-editor.dropping::after { content: "ここにドロップ（画像は本文に入れ、ほかは添付）"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: var(--accent); font-weight: 600; pointer-events: none; }
 .mail-editor.dropping .mail-editor-area { opacity: .35; }
 .mail-editor-bar { display: flex; gap: 2px; flex-wrap: wrap; padding: 2px 0 6px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
@@ -189,6 +189,8 @@ header a.logo { flex: none; text-decoration: none; }
 .mail-editor-bar button.on { background: var(--accent-weak); color: var(--accent); }
 .mail-editor-area { flex: 1; cursor: text; }
 .mail-editor-area .tiptap { outline: none; min-height: 150px; font-size: .94rem; line-height: 1.6; }
+.mail-editor-area .tiptap img { max-width: 100%; height: auto; vertical-align: bottom; border-radius: 4px; }
+.mail-editor-area .tiptap img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
 .mail-editor-area .tiptap p { margin: 0; min-height: 1.5em; }
 .mail-editor-area .tiptap blockquote { margin: .4rem 0; padding-left: .8rem; border-left: 3px solid var(--line); color: var(--muted); }
 .mail-editor-area .tiptap ul, .mail-editor-area .tiptap ol { margin: .2rem 0; padding-left: 1.6rem; }

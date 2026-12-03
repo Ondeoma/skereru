@@ -19,6 +19,8 @@ case class State(from: RV[String],
                  subject: RV[String],
                  showCc: RV[Boolean],
                  uploads: RV[List[UploadDto]] = RV(Nil),
+                 // 本文の途中に入れた画像（添付の一覧には出さない. 送るのは本文に残っているものだけ）
+                 images: RV[List[UploadDto]] = RV(Nil),
                  draftId: RV[Option[UUID]],
                  sending: RV[Boolean] = RV(false),
                  uploading: RV[Int] = RV(0),
@@ -32,9 +34,15 @@ case class State(from: RV[String],
 
 def initState(props: Props) = {
   val i = props.draft.init
+  // 下書き・予約の取り消しから戻したときは、本文に表示されているものを画像、ほかを添付とする
+  val (images, files) = props.draft.uploads.partition(u => i.html.exists(inBody(_, u)))
   State(RV(if (i.from.nonEmpty) i.from else Store.sendable.headOption.getOrElse("")), RV(i.to.mkString(", ")), RV(i.cc.mkString(", ")),
-    RV(i.bcc.mkString(", ")), RV(i.subject), RV(i.cc.nonEmpty || i.bcc.nonEmpty), draftId = RV(i.draftId), uploads = RV(props.draft.uploads))
+    RV(i.bcc.mkString(", ")), RV(i.subject), RV(i.cc.nonEmpty || i.bcc.nonEmpty), draftId = RV(i.draftId), uploads = RV(files),
+    images = RV(images))
 }
+
+/** アップロードした画像が、本文（HTML）に入っているか. */
+def inBody(html: String, u: UploadDto): Boolean = html.contains("\"" + UploadDto.url(u.id) + "\"")
 
 def textToHtml(t: String): String =
   t.split("\n", -1).map(l => "<p>" + l.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</p>").mkString
@@ -42,7 +50,8 @@ def textToHtml(t: String): String =
 def mounted(s: State, props: Props): Unit = {
   s.el.foreach { el =>
     val i = props.draft.init
-    val h = Editor.create(el, i.html.getOrElse(textToHtml(i.text)), "本文", () => s.dirty := true, files => addFiles(s, files))
+    val h = Editor.create(el, i.html.getOrElse(textToHtml(i.text)), "本文", () => s.dirty := true, files => addFiles(s, files),
+      images => addImages(s, images))
     s.editor := Some(h)
     if (i.to.nonEmpty) h.focus()
   }
@@ -59,8 +68,11 @@ def hasContent(s: State): Boolean =
 def req(s: State, props: Props): ComposeReq = {
   val i = props.draft.init
   def list(v: String) = if (v.trim.isEmpty) Nil else List(v.trim)
+  val html = s.editor.v.map(_.getHTML())
+  // 本文から消した画像は送らない
+  val images = s.images.v.filter(u => html.exists(inBody(_, u)))
   ComposeReq(s.from.v, list(s.to.v), list(s.cc.v), list(s.bcc.v), s.subject.v, s.editor.v.map(_.getText()).getOrElse(""),
-    s.editor.v.map(_.getHTML()), s.uploads.v.map(_.id), i.inReplyTo, i.forwardOf, s.draftId.v)
+    html, (s.uploads.v ++ images).map(_.id), i.inReplyTo, i.forwardOf, s.draftId.v)
 }
 
 def send(s: State, props: Props, at: Option[Timestamp] = None): Unit =
@@ -122,6 +134,22 @@ def addFiles(s: State, files: List[dom.File]): Unit =
       s.uploading := s.uploading.v - 1
       r match {
         case Success(u) => s.uploads := s.uploads.v :+ u; s.dirty := true
+        case Failure(e) => Toasts.error(e)
+      }
+    }
+  }
+
+/** 画像をアップロードして、本文のカーソルの位置に入れる（🖼 ボタン・本文へのドロップ・貼り付け）. */
+def addImages(s: State, files: List[dom.File]): Unit =
+  files.foreach { f =>
+    s.uploading := s.uploading.v + 1
+    Api.upload(f).onComplete { r =>
+      s.uploading := s.uploading.v - 1
+      r match {
+        case Success(u) =>
+          s.images := s.images.v :+ u
+          s.editor.v.foreach(_.insertImage(UploadDto.url(u.id), u.filename))
+          s.dirty := true
         case Failure(e) => Toasts.error(e)
       }
     }
@@ -231,7 +259,7 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
     <div class="foot">
       <button class="primary send" :disabled="s.sending" title="送信（送ったあと、少しの間は取り消せます）" @click="send(s, props)">{{ sendLabel(s) }}</button>
       <button class="ghost" :disabled="s.sending" title="日時を指定して送信" @click="sendLater(s, props)">⏰</button>
-      <label class="btn ghost" title="ファイルを添付（本文にドロップしても添付できます）">📎<input type="file" multiple class="hidden" @change="attach(s, event)"></label>
+      <label class="btn ghost" title="ファイルを添付（画像でないファイルは、本文にドロップしても添付できます）">📎<input type="file" multiple class="hidden" @change="attach(s, event)"></label>
       <button v-if="Store.skawauReady" class="ghost" :title='AppNames.of("skawau").mapC(n => n + " のファイルを添付する・リンクを入れる")' @click="s.picker := true">☁️</button>
       <span class="grow"></span>
       <button class="ghost" title="下書きを保存" @click="saveDraft(s, props, false)">💾</button>

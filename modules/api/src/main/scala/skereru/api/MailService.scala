@@ -323,6 +323,14 @@ final class MailService(mail: MailStore,
           }
     }
 
+  /** 自分のアップロードの中身（ファイル名, 種類, 中身）。 */
+  def uploadContent(userId: UUID, id: UUID): Res[(String, String, Array[Byte])] =
+    mail.uploads(userId, List(id)).flatMap {
+      case u :: _ =>
+        blobs.get(u.blobId).map(_.map(b => (u.filename, u.contentType, b)).toRight(AppError(ErrorCode.UploadNotFound)))
+      case Nil => IO.pure(Left(AppError(ErrorCode.UploadNotFound)))
+    }
+
   /** 返信・全員に返信・転送の初期値。 */
   def template(s: AuthSession, id: UUID, mode: String): Res[ComposeTemplateDto] =
     IO.both(detail(s.user.id, id), domains.sendable(s.user.id)).map {
@@ -410,9 +418,16 @@ final class MailService(mail: MailStore,
           } yield (to, cc, bcc)) match {
             case Left(f) => IO.pure(Left(f))
             case Right((to, cc, bcc)) =>
+              // 本文に入れた画像（作成画面の URL で表示しているアップロード）は、cid: で参照して本文の途中に表示する
+              val inlineIds = r.html.toList.flatMap(Html.imageSources).flatMap(UploadDto.idOf).toSet
+                .intersect(ups.map(_.id).toSet)
+              val cidOf = (id: UUID) => s"$id@${Address.domainOf(from)}"
               for {
-                upFiles <-
-                  ups.traverse(u => blobs.get(u.blobId).map(_.map(b => Attachment(u.filename, u.contentType, b))))
+                upFiles <- ups.traverse(u =>
+                  blobs.get(u.blobId).map(_.map(b =>
+                    Attachment(u.filename, u.contentType, b, Option.when(inlineIds(u.id))(cidOf(u.id)))
+                  ))
+                )
                 fwdFiles <- r.forwardOf.flatTraverse(id => raw(s.user.id, id).map(_.toOption)).map(_.toList.flatMap {
                   (_, raw0) =>
                     Mime.parse(raw0).leaves().map(_._2).filter(_.isAttachment).map(p =>
@@ -426,7 +441,14 @@ final class MailService(mail: MailStore,
                   blobs.get(o.blobId).map(_.flatMap(b => Mime.parse(b).header("References")))
                 )
                 allRefs = (origRefs.toList.flatMap(x => "<[^>]+>".r.findAllIn(x).toList) ++ refs).distinct.takeRight(20)
-                html = r.html.map(h => Html.sanitize(h, _ => None, allowRemote = true)._1)
+                html = r.html.map(h =>
+                  Html.sanitize(
+                    Html.mapImages(h, src => UploadDto.idOf(src).filter(inlineIds).map(id => s"cid:${cidOf(id)}")),
+                    // 本文に入れた画像の cid: は残す（ほかの cid: は、送るメッセージに部品がないので外す）
+                    c => Option.when(inlineIds.exists(id => cidOf(id) == c))(s"cid:$c"),
+                    allowRemote = true
+                  )._1
+                )
                 total = (upFiles.flatten ++ fwdFiles).map(_.data.length.toLong).sum
                 res <-
                   if total > mcfg.maxMessageBytes * 3 / 4 then IO.pure(Left(AppError(ErrorCode.AttachmentsTooLarge)))
@@ -582,21 +604,38 @@ final class MailService(mail: MailStore,
         )
     }
 
-  /** 下書きを開く（作成画面に戻す）。 */
-  def draft(s: AuthSession, id: UUID): Res[ComposeReq] =
-    detail(s.user.id, id).map(_.map { d =>
-      ComposeReq(
-        d.summary.from.map(_.address).getOrElse(""),
-        d.summary.to.map(fmt),
-        d.cc.map(fmt),
-        d.bcc.map(fmt),
-        d.summary.subject,
-        d.text,
-        d.html,
-        Nil,
-        None,
-        None,
-        Some(id)
-      )
-    })
+  /**
+   * 下書きを開く（作成画面に戻す）。添付と本文の画像は、アップロードに作り直す（本文の画像は、作成画面で表示できる
+   * アップロードの URL にする）。送るときに、また添付と cid: の画像になる。
+   */
+  def draft(s: AuthSession, id: UUID): Res[ComposeResumeDto] =
+    IO.both(detail(s.user.id, id), load(s.user.id, id)).flatMap {
+      case (Left(f), _) => IO.pure(Left(f))
+      case (_, Left(f)) => IO.pure(Left(f))
+      case (Right(d), Right((_, raw))) =>
+        val leaves = Mime.parse(raw).leaves()
+        val htmlRaw =
+          leaves.find((_, p) => p.mimeType == "text/html" && !p.isAttachment).map((_, p) => Mime.text(raw, p))
+        val files = leaves.filter((_, p) => p.isAttachment || (p.contentId.isDefined && p.mainType == "image"))
+        files.traverse { (_, p) =>
+          upload(s.user.id, p.filename.getOrElse(s"無題.${p.subType}"), p.mimeType, Mime.content(raw, p))
+            .map(_.map(p.contentId -> _))
+        }.map(_.sequence.map { ups =>
+          val cidUrl = (c: String) => ups.collectFirst { case (Some(`c`), u) => UploadDto.url(u.id) }
+          val req = ComposeReq(
+            d.summary.from.map(_.address).getOrElse(""),
+            d.summary.to.map(fmt),
+            d.cc.map(fmt),
+            d.bcc.map(fmt),
+            d.summary.subject,
+            d.text,
+            htmlRaw.map(h => Html.sanitize(h, cidUrl, allowRemote = true)._1),
+            ups.map(_._2.id),
+            None,
+            None,
+            Some(id)
+          )
+          ComposeResumeDto(req, ups.map(_._2))
+        })
+    }
 }

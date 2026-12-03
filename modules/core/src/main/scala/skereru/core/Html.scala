@@ -199,4 +199,19 @@ object Html {
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
   def fromText(s: String): String = escape(s).replace("\r\n", "\n").replace("\n", "<br>")
+
+  /** 画像（img の src）の一覧. */
+  def imageSources(html: String): List[String] =
+    Jsoup.parseBodyFragment(html).select("img[src]").asScala.map(_.attr("src")).toList
+
+  /**
+   * 画像（img の src）を f で置き換える（None ならそのまま）. 書いている本文の画像を cid: の参照に変える・
+   * 下書きの cid: の画像を作成画面で表示できる URL に戻すのに使う.
+   */
+  def mapImages(html: String, f: String => Option[String]): String = {
+    val doc = Jsoup.parseBodyFragment(html)
+    doc.select("img[src]").asScala.foreach(img => f(img.attr("src")).foreach(img.attr("src", _)))
+    doc.outputSettings().prettyPrint(false)
+    doc.body().html()
+  }
 }

@@ -261,6 +261,15 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(Bayes.classify(counts, 10, 10), None)
   }
 
+  test("本文の画像: 一覧と置き換え（ほかの属性と文字は残す）") {
+    val h = """<p>前<img src="/api/uploads/x" alt="図">中<img src="https://example.com/a.png">後</p>"""
+    assertEquals(Html.imageSources(h), List("/api/uploads/x", "https://example.com/a.png"))
+    assertEquals(
+      Html.mapImages(h, s => Option.when(s.startsWith("/api/uploads/"))("cid:x@example")),
+      """<p>前<img src="cid:x@example" alt="図">中<img src="https://example.com/a.png">後</p>"""
+    )
+  }
+
   test("HTML の無害化: script・外部画像・イベント属性") {
     val (h, remote) = Html.sanitize(
       """<p onclick="x()">hi<script>alert(1)</script><img src="https://t.example/p.gif"><img src="cid:logo1"><a href="javascript:alert(1)">x</a></p>""",

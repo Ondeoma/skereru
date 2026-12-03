@@ -29,6 +29,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case NameRequired extends ErrorCode("SKERERU-1020", 400, "名前を入力してください")
   case AddressInvalid extends ErrorCode("SKERERU-1021", 400, "メールアドレスが正しくありません")
   case AddressRequired extends ErrorCode("SKERERU-1022", 400, "address が必要です")
+  case UploadNotFound extends ErrorCode("SKERERU-1023", 404, "アップロードしたファイルが見つかりません")
   case OidcNotConfigured extends ErrorCode("SKERERU-1101", 503, "OIDC が設定されていません")
   case LoginBrowserMismatch extends ErrorCode("SKERERU-1102", 400, "ログインを始めたブラウザと違います。もう一度ログインしてください")
   case LoginExpired extends ErrorCode("SKERERU-1103", 400, "ログインの有効期限が切れました。もう一度ログインしてください")

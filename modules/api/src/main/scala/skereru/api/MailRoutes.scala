@@ -40,6 +40,7 @@ final class MailRoutes(svc: MailService,
     case req @ GET -> Root / "api" / "messages" / UuidVar(id) / "compose" => getMessageCompose(req, id)
     case req @ GET -> Root / "api" / "drafts" / UuidVar(id) => getDraft(req, id)
     case req @ POST -> Root / "api" / "uploads" => postUploads(req)
+    case req @ GET -> Root / "api" / "uploads" / UuidVar(id) => getUpload(req, id)
     case req @ POST -> Root / "api" / "send" => postSend(req)
     case req @ POST -> Root / "api" / "schedule" => postSchedule(req)
     case req @ GET -> Root / "api" / "scheduled" => getScheduled(req)
@@ -176,6 +177,22 @@ final class MailRoutes(svc: MailService,
       )
     )
 
+  /** 自分のアップロードの中身（作成中の本文に入れた画像の表示）. 画像以外はダウンロードにする. */
+  private def getUpload(req: Request[IO], id: UUID): IO[Response[IO]] =
+    authed(req)(s =>
+      respond(svc.uploadContent(s.user.id, id)) {
+        (name, ct, data) =>
+          {
+            val inline = safeInline.contains(ct)
+            bytes(
+              data,
+              if inline then ct else "application/octet-stream",
+              disposition(if inline then "inline" else "attachment", name)
+            )
+          }
+      }
+    )
+
   private def postSend(req: Request[IO]): IO[Response[IO]] =
     authed(req, ApiScope.Send)(s =>
       body[ComposeReq](req)(r =>
@@ -198,7 +215,7 @@ final class MailRoutes(svc: MailService,
       schedules.cancel(s.user.id, id).flatMap {
         case Some(r) =>
           mail.uploads(s.user.id, r.uploadIds).flatMap(us =>
-            Ok(ScheduledCancelDto(r, us.map(u => UploadDto(u.id, u.filename, u.contentType, u.size))))
+            Ok(ComposeResumeDto(r, us.map(u => UploadDto(u.id, u.filename, u.contentType, u.size))))
           )
         case None => err(ErrorCode.ScheduledSendNotCancellable)
       }

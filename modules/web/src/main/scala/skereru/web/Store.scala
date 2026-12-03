@@ -108,7 +108,7 @@ object Store {
 
   /** 予約した送信を取り消して、作成画面に戻す. */
   def unschedule(id: java.util.UUID): Unit =
-    Toasts.report(Api.post[ScheduledCancelDto](s"/api/scheduled/$id/cancel")) { c =>
+    Toasts.report(Api.post[ComposeResumeDto](s"/api/scheduled/$id/cancel")) { c =>
       compose(c.req, c.uploads); Toasts.show("送信を取り消しました"); changed()
     }
 

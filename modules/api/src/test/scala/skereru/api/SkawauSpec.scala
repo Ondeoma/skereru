@@ -17,31 +17,7 @@ class SkawauSpec extends ApiTestEnv {
     val f = e.skawau
     for {
       who <- devLogin(e, "skawau-a", admin = true)
-      me <- call(e, who, Method.GET, "/api/me").map(_._2)
-      uid = UUID.fromString(str(me, "id"))
-      // 送れるアドレス（下書きの差出人）
-      dom = s"skawau${UUID.randomUUID().toString.take(8)}.example"
-      _ <- call(
-        e,
-        who,
-        Method.POST,
-        "/api/admin/domains",
-        Some(Json.obj("name" -> dom.asJson, "autoProvision" -> false.asJson))
-      )
-      addr = s"a@$dom"
-      ad <- call(
-        e,
-        who,
-        Method.POST,
-        "/api/admin/addresses",
-        Some(Json.obj(
-          "address" -> addr.asJson,
-          "userId" -> uid.asJson,
-          "forwardTo" -> Json.arr(),
-          "canSend" -> true.asJson
-        ))
-      )
-      _ = assert(ad._1.isSuccess, ad._2.noSpaces)
+      (uid, addr) <- sendable(e, who, "skawau")
 
       // 連携していない（前の試験の残りを消す）
       _ <- e.tokens.deleteToken(uid, "skawau")
@@ -78,7 +54,6 @@ class SkawauSpec extends ApiTestEnv {
       )
 
       // 添付付きの下書きを作り、その添付を skawau の「メールの添付」に保存する
-      _ <- call(e, who, Method.GET, "/api/mailboxes") // 既定のメールボックス（下書きなど）を作る
       dr <- call(
         e,
         who,

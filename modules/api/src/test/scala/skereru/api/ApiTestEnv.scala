@@ -9,6 +9,7 @@ import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization
+import java.util.UUID
 import skereru.auth.SecretBox
 import skereru.db.*
 import skereru.mail.*
@@ -42,7 +43,8 @@ trait ApiTestEnv extends CatsEffectSuite {
                        skawau: FakeSkawau,
                        skawauSvc: SkawauService,
                        tokens: sbirds.links.IntegrationTokenStore,
-                       box: SecretBox)
+                       box: SecretBox,
+                       mailSvc: MailService)
 
   private val envFixture = ResourceSuiteLocalFixture(
     "env",
@@ -125,7 +127,8 @@ trait ApiTestEnv extends CatsEffectSuite {
           fake,
           skawauSvc,
           tokens,
-          box
+          box,
+          mailSvc
         )
       }
     }
@@ -165,6 +168,36 @@ trait ApiTestEnv extends CatsEffectSuite {
       Who.Cookie(c.name, c.content)
     }
   }
+
+  /** ログインした人（管理者）の ID と、その人が送れるアドレス（新しいドメインに作る）。 */
+  protected def sendable(e: Env, who: Who, prefix: String): IO[(UUID, String)] =
+    for {
+      me <- call(e, who, Method.GET, "/api/me").map(_._2)
+      uid = UUID.fromString(me.hcursor.get[String]("id").getOrElse(fail(s"id がありません: ${me.noSpaces}")))
+      dom = s"$prefix${UUID.randomUUID().toString.take(8)}.example"
+      _ <- call(
+        e,
+        who,
+        Method.POST,
+        "/api/admin/domains",
+        Some(Json.obj("name" -> dom.asJson, "autoProvision" -> false.asJson))
+      )
+      addr = s"a@$dom"
+      ad <- call(
+        e,
+        who,
+        Method.POST,
+        "/api/admin/addresses",
+        Some(Json.obj(
+          "address" -> addr.asJson,
+          "userId" -> uid.asJson,
+          "forwardTo" -> Json.arr(),
+          "canSend" -> true.asJson
+        ))
+      )
+      _ = assert(ad._1.isSuccess, ad._2.noSpaces)
+      _ <- call(e, who, Method.GET, "/api/mailboxes") // 既定のメールボックス（下書きなど）を作る
+    } yield (uid, addr)
 
   /** MCP の tools/list のツールの名前。 */
   protected def mcpTools(e: Env, who: Who): IO[List[String]] =

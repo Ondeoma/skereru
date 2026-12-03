@@ -29,13 +29,14 @@ object ApiCatalog {
     ),
     Endpoint("GET", "/api/messages/{messageId}/compose?mode=reply|replyAll|forward", "返信・転送の初期値"),
     Endpoint("POST", "/api/uploads", "添付ファイルを送る（multipart/form-data の file）"),
+    Endpoint("GET", "/api/uploads/{uploadId}", "送ったファイルの中身（本文に入れる画像は、img の src にこの URL を書くと本文の途中に表示される）"),
     Endpoint(
       "POST",
       "/api/send",
       "メールを送る（send スコープ） {from, to, cc, bcc, subject, text, html?, uploadIds, inReplyTo?, forwardOf?, draftId?}"
     ),
     Endpoint("POST", "/api/drafts", "下書きを保存（ComposeReq）"),
-    Endpoint("GET", "/api/drafts/{messageId}", "下書きを開く"),
+    Endpoint("GET", "/api/drafts/{messageId}", "下書きを開く（作成の内容 req と、添付・本文の画像を作り直したアップロード uploads）"),
     Endpoint("GET", "/api/filters", "振り分けの規則"),
     Endpoint(
       "POST",

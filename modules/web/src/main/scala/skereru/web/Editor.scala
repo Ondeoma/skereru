@@ -10,6 +10,9 @@ import scala.scalajs.js.annotation.JSGlobal
 @JSGlobal("skereruEditor")
 private object TiptapFacade extends js.Object {
   def create(el: dom.Element, opts: js.Object): Tiptap = js.native
+
+  /** 本文の途中に入れられる画像か（png・jpeg・gif・webp）. */
+  def isInlineImage(f: dom.File): Boolean = js.native
 }
 
 @js.native
@@ -35,7 +38,11 @@ final class EditorHandle private[web] (t: Tiptap, wrap: dom.Element) {
 
   /** カーソルの位置にリンクを入れる（text を href のリンクにする）. */
   def insertLink(text: String, href: String): Unit =
-    t.run("insertLink", scala.scalajs.js.JSON.stringify(scala.scalajs.js.Dynamic.literal(href = href, text = text)))
+    t.run("insertLink", js.JSON.stringify(js.Dynamic.literal(href = href, text = text)))
+
+  /** カーソルの位置に画像を入れる. */
+  def insertImage(src: String, alt: String): Unit =
+    t.run("insertImage", js.JSON.stringify(js.Dynamic.literal(src = src, alt = alt)))
   def destroy(): Unit = { t.destroy(); wrap.remove() }
 }
 
@@ -66,12 +73,19 @@ object Editor {
       else if (u.matches("(?i)^(https?:|mailto:).*")) t.run("setLink", u)
     }
 
-  /** onFiles: 本文にドロップされたファイル（添付する）. */
+  /** 本文の途中に入れられる画像か. */
+  def isInlineImage(f: dom.File): Boolean = TiptapFacade.isInlineImage(f)
+
+  /**
+   * onFiles: 本文にドロップされた、画像でないファイル（添付する）.
+   * onImages: 本文にドロップ・貼り付けした画像と、🖼 ボタンで選んだ画像（本文のカーソルの位置に入れる）.
+   */
   def create(el: dom.Element,
              html: String,
              placeholder: String,
              onChange: () => Unit,
-             onFiles: List[dom.File] => Unit): EditorHandle = {
+             onFiles: List[dom.File] => Unit,
+             onImages: List[dom.File] => Unit): EditorHandle = {
     def div(cls: String) = {
       val d = dom.document.createElement("div").asInstanceOf[dom.HTMLElement]; d.className = cls; d
     }
@@ -88,7 +102,8 @@ object Editor {
         html = html,
         placeholder = placeholder,
         onUpdate = (() => { onChange(); refresh() }): js.Function0[Unit],
-        onSelectionUpdate = (() => refresh()): js.Function0[Unit]
+        onSelectionUpdate = (() => refresh()): js.Function0[Unit],
+        onPasteImages = ((fs: js.Array[dom.File]) => onImages(fs.toList)): js.Function1[js.Array[dom.File], Unit]
       ).asInstanceOf[js.Object]
     )
 
@@ -103,15 +118,49 @@ object Editor {
         bar.append(b)
         (b, active)
     }
+    bar.append(imageButton(onImages))
     refresh = () =>
       made.foreach((b, active) => b.classList.toggle("on", active(t)))
 
-    dropFiles(wrap, onFiles)
+    dropFiles(
+      wrap,
+      fs => {
+        val (images, others) = fs.partition(isInlineImage)
+        if (images.nonEmpty) onImages(images)
+        if (others.nonEmpty) onFiles(others)
+      }
+    )
     new EditorHandle(t, wrap)
   }
 
+  /** 🖼 ボタン（画像を選んで、本文のカーソルの位置に入れる）. */
+  private def imageButton(onImages: List[dom.File] => Unit): dom.Element = {
+    val input = dom.document.createElement("input").asInstanceOf[dom.HTMLInputElement]
+    input.`type` = "file"
+    input.accept = "image/png,image/jpeg,image/gif,image/webp"
+    input.multiple = true
+    input.className = "hidden"
+    input.addEventListener(
+      "change",
+      (_: dom.Event) => {
+        val fs = Option(input.files).map(l => (0 until l.length).map(l(_)).toList).getOrElse(Nil)
+        input.value = ""
+        if (fs.nonEmpty) onImages(fs)
+      }
+    )
+    val b = dom.document.createElement("button").asInstanceOf[dom.HTMLButtonElement]
+    b.`type` = "button"
+    b.textContent = "🖼"
+    b.title = "画像を本文に入れる（本文に画像をドロップ・貼り付けしても入れられます）"
+    // ボタンを押してもエディタの選択（カーソルの位置）を保つ
+    b.addEventListener("mousedown", (ev: dom.MouseEvent) => ev.preventDefault())
+    b.addEventListener("click", (_: dom.MouseEvent) => input.click())
+    b.append(input)
+    b
+  }
+
   /**
-   * ファイルのドロップで添付する（onFiles に渡す）. 本文に画像などとして入れたり、ブラウザがファイルを開いて
+   * ファイルのドロップを受け取る（onFiles に渡す）. エディタが勝手に data: の画像として入れたり、ブラウザがファイルを開いて
    * 書きかけが消えたりしないよう、エディタより先に（capture で）受け取る. 文字のドラッグ（並べ替え）はそのまま通す.
    */
   private def dropFiles(wrap: dom.Element, onFiles: List[dom.File] => Unit): Unit = {

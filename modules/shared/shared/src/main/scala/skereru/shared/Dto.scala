@@ -325,6 +325,20 @@ final case class UpdatedDto(count: Int) derives Encoder.AsObject, Decoder
 final case class UploadDto(id: UUID, filename: String, contentType: String, size: Long) derives Encoder.AsObject,
     Decoder
 
+object UploadDto {
+
+  /** アップロードした画像を、作成中の本文に表示する URL. 送るときにサーバーが cid: の参照に変える. */
+  def url(id: UUID): String = s"/api/uploads/$id"
+
+  /** url の形の画像の参照から、アップロードの ID を取り出す（ほかのサーバーの URL は含めない）. */
+  def idOf(src: String): Option[UUID] =
+    src.trim.stripPrefix("/api/uploads/") match {
+      case rest if rest != src.trim =>
+        scala.util.Try(UUID.fromString(rest.takeWhile(c => c != '?' && c != '#'))).toOption
+      case _ => None
+    }
+}
+
 /** メールを書く（送信・下書きの保存）. replyTo / forwardOf は元のメッセージ. */
 final case class ComposeReq(from: String,
                             to: List[String],
@@ -354,7 +368,8 @@ final case class ScheduledDto(id: UUID,
   derives Encoder.AsObject, Decoder
 
 /** 取り消した予約（作成画面に戻す内容と、その添付）. */
-final case class ScheduledCancelDto(req: ComposeReq, uploads: List[UploadDto]) derives Encoder.AsObject, Decoder
+/** 作成画面に戻すメール（予約の取り消し・下書きを開く）と、その添付・本文の画像のアップロード. */
+final case class ComposeResumeDto(req: ComposeReq, uploads: List[UploadDto]) derives Encoder.AsObject, Decoder
 
 /** スヌーズ（until まで一覧に出さない）. */
 final case class SnoozeReq(ids: List[UUID], until: Option[Timestamp]) derives Encoder.AsObject, Decoder

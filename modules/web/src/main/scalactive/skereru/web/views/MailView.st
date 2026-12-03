@@ -133,7 +133,7 @@ def star(s: State, m: MessageSummaryDto): Unit =
   }
 
 def open(m: MessageSummaryDto): Unit =
-  if (m.draft) Toasts.report(Api.get[ComposeReq](s"/api/drafts/${m.id}"))(r => Store.compose(r))
+  if (m.draft) Toasts.report(Api.get[ComposeResumeDto](s"/api/drafts/${m.id}"))(r => Store.compose(r.req, r.uploads))
   else Router.go(s"/m/${m.id}")
 
 def toggle(s: State, id: String, on: Boolean): Unit = s.selected := (if (on) (s.selected.v :+ id).distinct else s.selected.v.filterNot(_ == id))

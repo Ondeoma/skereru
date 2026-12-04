@@ -319,6 +319,26 @@ class MailSpec extends CatsEffectSuite {
     }
   }
 
+  withEnv("受信を拒否する差出人のメールは、既読にしてゴミ箱へ入れる") { e =>
+    for {
+      _ <- send(e, "smtps", e.carol, List(e.alice._2), "拒否の前", "届く")
+      before <- e.mail.idsFrom(e.alice._1, e.carol._2.toUpperCase, 100)
+      st <- e.users.settings(e.alice._1)
+      _ <- e.users.saveSettings(e.alice._1, st.copy(rejectSenders = List(e.carol._2)))
+      _ <- send(e, "smtps", e.carol, List(e.alice._2), "拒否の後", "ゴミ箱へ")
+      trash <- e.mail.special(e.alice._1, SpecialUse.Trash)
+      inTrash <- e.mail.list(e.alice._1, trash.map(_.id), MailQuery.parse("拒否の後"), false, 0, 10, e.cfg.zone)
+      // ゴミ箱の中のものは、差出人で探す対象に入れない
+      after <- e.mail.idsFrom(e.alice._1, e.carol._2, 100)
+      _ <- e.users.saveSettings(e.alice._1, st)
+    } yield {
+      assertEquals(before.size, 1)
+      assertEquals(inTrash._1.map(_._1.subject), List("拒否の後"))
+      assert(inTrash._1.head._1.flags.contains(Flag.Seen))
+      assertEquals(after, before)
+    }
+  }
+
   withEnv("POP3 で読み、削除できる") { e =>
     for {
       _ <- send(e, "smtps", e.bob, List(e.alice._2), "POP3 テスト", "pop body")

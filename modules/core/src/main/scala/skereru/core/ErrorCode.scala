@@ -76,6 +76,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case TimezoneInvalid extends ErrorCode("SKERERU-3031", 400, "タイムゾーンが正しくありません")
   case VacationNeedsSend extends ErrorCode("SKERERU-3032", 403, "自動返信の設定には send のスコープが必要です")
   case SettingsInvalid extends ErrorCode("SKERERU-3033", 400, "設定が正しくありません")
+  case BlockSenderInvalid extends ErrorCode("SKERERU-3034", 400, "ブロックする差出人のアドレスが正しくありません")
+  case BlockSendersTooMany extends ErrorCode("SKERERU-3035", 400, "受信を拒否する差出人が多すぎます（1000 件まで）")
   case AppPasswordNameRequired extends ErrorCode("SKERERU-3041", 400, "名前を入力してください（例: 会社の PC の Thunderbird）")
   case AppPasswordTooMany extends ErrorCode("SKERERU-3042", 400, "アプリパスワードが多すぎます。使っていないものを削除してください")
   case AppPasswordNotFound extends ErrorCode("SKERERU-3043", 404, "アプリパスワードが見つかりません")

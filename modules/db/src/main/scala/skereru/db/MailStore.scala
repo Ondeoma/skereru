@@ -465,6 +465,13 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
         .query[UUID].to[List]
   }
 
+  /** この差出人（アドレスが一致するもの）のメッセージの ID. ゴミ箱・迷惑メールの中のものは除く. limit 件まで. */
+  def idsFrom(userId: UUID, address: String, limit: Int): IO[List[UUID]] = tx {
+    sql"""select m.id from message m where m.user_id = $userId and lower(m.from_addr) = ${address.trim.toLowerCase}
+          and m.mailbox_id not in (select id from mailbox where user_id = $userId and special_use in ('trash', 'junk'))
+          limit $limit""".query[UUID].to[List]
+  }
+
   /** メッセージのフラグをまとめて変える（画面・API 向け。メールボックスごとに MODSEQ を進める）。 */
   def setFlags(userId: UUID, ids: List[UUID], add: List[String], remove: List[String]): IO[Int] =
     if ids.isEmpty then IO.pure(0)

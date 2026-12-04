@@ -215,7 +215,7 @@ final case class SavedSearchDto(name: String, query: String) derives Encoder.AsO
 
 /**
  * undoSendSeconds: 送信を取り消せる時間（0 ならすぐ送る）. readingPane: 一覧で選んだメールを右のペインに開く.
- * savedSearches: 保存した検索.
+ * savedSearches: 保存した検索. rejectSenders: 受信を拒否する差出人（届いたら、既読にしてゴミ箱へ入れる）.
  */
 final case class MailSettingsDto(signature: String,
                                  vacation: VacationDto,
@@ -226,10 +226,22 @@ final case class MailSettingsDto(signature: String,
                                  pageSize: Int,
                                  undoSendSeconds: Int = 10,
                                  readingPane: Boolean = false,
-                                 savedSearches: List[SavedSearchDto] = Nil) derives Encoder.AsObject, Decoder
+                                 savedSearches: List[SavedSearchDto] = Nil,
+                                 rejectSenders: List[String] = Nil) derives Encoder.AsObject, Decoder
 
 object MailSettingsDto {
   val default: MailSettingsDto = MailSettingsDto("", VacationDto.empty, false, Nil, Nil, true, 50)
+
+  /** 許可・拒否の差出人の一覧に置ける数. */
+  val MaxSenders = 1000
+
+  /** 差出人の一覧（アドレス・@ドメイン・ドメイン）に from が当たるか. */
+  def listed(l: List[String], from: String): Boolean = {
+    val f = from.trim.toLowerCase
+    l.map(_.trim.toLowerCase).filter(_.nonEmpty).exists(x =>
+      f == x || (x.startsWith("@") && f.endsWith(x)) || f.endsWith("@" + x)
+    )
+  }
 }
 
 final case class ContactDto(address: String, name: Option[String], count: Int) derives Encoder.AsObject, Decoder
@@ -327,6 +339,9 @@ object UpdateMessagesReq {
   /** 何も変えない要求（copy で変えたいものだけ指定する）. */
   def of(ids: List[UUID]): UpdateMessagesReq = UpdateMessagesReq(ids, None, None, None, None, None)
 }
+
+/** 送信元のブロック（受信を拒否する差出人に足す）. trashExisting: これまでに届いたこの差出人のメールもゴミ箱へ移す. */
+final case class BlockSenderReq(address: String, trashExisting: Boolean) derives Encoder.AsObject, Decoder
 
 /** ページをまたいで選ぶメッセージの ID（capped: 上限で切ったか）. */
 final case class MessageIdsDto(ids: List[UUID], capped: Boolean) derives Encoder.AsObject, Decoder

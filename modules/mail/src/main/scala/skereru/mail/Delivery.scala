@@ -214,17 +214,18 @@ final class Delivery(mail: MailStore,
           case Some(user) if user.disabled => IO.pure(Left("無効なユーザー"))
           case Some(_) if used + raw.length > quota => IO.pure(Left("容量の上限を超えています"))
           case Some(_) =>
-            val listed = (l: List[String]) =>
-              l.map(_.trim.toLowerCase).filter(_.nonEmpty).exists(x =>
-                from == x || (x.startsWith("@") && from.endsWith(x)) || from.endsWith("@" + x)
-              )
+            val listed = (l: List[String]) => MailSettingsDto.listed(l, from)
             val blocked = listed(settings.blockSenders)
             val allowed = listed(settings.allowSenders)
+            // 受信を拒否する差出人（詳細画面の「この送信元をブロック」）: 既読にしてゴミ箱へ入れ、通知・転送・自動返信もしない
+            val rejected = listed(settings.rejectSenders) && !allowed
             for {
               rules <- queue.rules(uid)
               o = Rules.apply(rules, raw, root, envelopeTo)
-              isJunk = (junk || blocked) && !allowed && !o.notSpam
-              box <- (if isJunk then mail.special(uid, SpecialUse.Junk)
+              isJunk = (junk || blocked) && !allowed && !o.notSpam && !rejected
+              silent = isJunk || rejected
+              box <- (if rejected then mail.special(uid, SpecialUse.Trash)
+                      else if isJunk then mail.special(uid, SpecialUse.Junk)
                       else if o.trash then mail.special(uid, SpecialUse.Trash)
                       else
                         o.moveTo.flatTraverse(n => mail.mailboxByName(uid, n)).flatMap(_.fold(mail.special(
@@ -234,7 +235,8 @@ final class Delivery(mail: MailStore,
               )
               _ <- IO.whenA(box.isEmpty)(mail.ensureDefaults(uid))
               box2 <- box.fold(mail.special(uid, SpecialUse.Inbox))(b => IO.pure(Some(b)))
-              flags = (if o.markRead then List(Flag.Seen) else Nil) ++ (if o.flag then List(Flag.Flagged) else Nil) ++
+              flags = (if o.markRead || rejected then List(Flag.Seen) else Nil) ++
+                (if o.flag then List(Flag.Flagged) else Nil) ++
                 (if isJunk then List(Flag.Junk) else Nil)
               meta = Indexer.index(
                 raw,
@@ -248,19 +250,19 @@ final class Delivery(mail: MailStore,
               m <- mail.insert(uid, box2.get.id, meta)
               _ <- notify(uid)
               // 受信トレイに入った（迷惑メール・既読にする規則のものを除く）新着は、プッシュ通知で知らせる
-              inboxNew = !isJunk && !o.markRead && box2.exists(_.specialUse.contains(SpecialUse.Inbox))
+              inboxNew = !silent && !o.markRead && box2.exists(_.specialUse.contains(SpecialUse.Inbox))
               _ <- IO.whenA(inboxNew)(
                 onInboxMail(uid, m.id, root).handleErrorWith(e =>
                   Log.report(ErrorCode.NewMailHookFailed, e.toString, e)
                 ).start.void
               )
               // stui・Webhook への通知（受信トレイの新着と、規則で「通知先に知らせる」を選んだもの）と、規則の「添付を skawau に保存」
-              _ <- IO.whenA(!isJunk && !o.trash && (inboxNew || o.notifyTargets.nonEmpty || o.saveAttachments))(
+              _ <- IO.whenA(!silent && !o.trash && (inboxNew || o.notifyTargets.nonEmpty || o.saveAttachments))(
                 onMailStored(uid, m.id, root, box2.fold("")(_.name), inboxNew, o).handleErrorWith(e =>
                   Log.report(ErrorCode.NewMailHookFailed, e.toString, e)
                 ).start.void
               )
-              _ <- IO.whenA(o.forwards.nonEmpty && !isJunk)(ruleForward(
+              _ <- IO.whenA(o.forwards.nonEmpty && !silent)(ruleForward(
                 uid,
                 mailFrom,
                 o.forwards,
@@ -274,7 +276,7 @@ final class Delivery(mail: MailStore,
                   OrgDomain.of(m.group(1)) == OrgDomain.of(Address.domainOf(mailFrom))
                 )
               )
-              _ <- IO.whenA(!isJunk && authOk && settings.vacation.enabled)(vacation(
+              _ <- IO.whenA(!silent && authOk && settings.vacation.enabled)(vacation(
                 uid,
                 settings,
                 root,
@@ -283,7 +285,7 @@ final class Delivery(mail: MailStore,
               _ <- users.touchContacts(
                 uid,
                 root.header("From").flatMap(Address.parseOne).toList.map(a => a.address -> a.nameDecoded)
-              ).whenA(!isJunk)
+              ).whenA(!silent)
             } yield Right(m.id)
         }
       } yield r).handleErrorWith(e => Log.report(ErrorCode.DeliveryFailed, s"$uid: $e", e).as(Left(e.getMessage))).map(

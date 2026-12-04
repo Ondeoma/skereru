@@ -38,6 +38,7 @@ final class MailRoutes(svc: MailService,
     case req @ GET -> Root / "api" / "messages" / UuidVar(id) / "raw" => getMessageRaw(req, id)
     case req @ GET -> Root / "api" / "messages" / UuidVar(id) / "parts" / path => getMessagePart(req, id, path)
     case req @ POST -> Root / "api" / "messages" / "update" => postMessagesUpdate(req)
+    case req @ POST -> Root / "api" / "me" / "blocked-senders" => postBlockedSenders(req)
     case req @ GET -> Root / "api" / "messages" / UuidVar(id) / "compose" => getMessageCompose(req, id)
     case req @ GET -> Root / "api" / "drafts" / UuidVar(id) => getDraft(req, id)
     case req @ POST -> Root / "api" / "uploads" => postUploads(req)
@@ -174,6 +175,11 @@ final class MailRoutes(svc: MailService,
 
   private def postMessagesUpdate(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s => body[UpdateMessagesReq](req)(r => okJson(svc.update(s.user.id, r).map(_.map(UpdatedDto(_))))))
+
+  private def postBlockedSenders(req: Request[IO]): IO[Response[IO]] =
+    authed(req)(s =>
+      body[BlockSenderReq](req)(r => okJson(svc.blockSender(s.user.id, r).map(_.map(UpdatedDto(_)))))
+    )
 
   private def getMessageCompose(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req)(s => okJson(svc.template(s, id, param(req, "mode").getOrElse("reply"))))

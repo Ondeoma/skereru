@@ -337,6 +337,15 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(q.after, Some(java.time.LocalDate.of(2026, 1, 1)))
   }
 
+  test("差出人の一覧: アドレス・@ドメイン・ドメインで当てる") {
+    val l = List("Spam@Example.com", "@ads.example", "news.example")
+    assert(MailSettingsDto.listed(l, "spam@example.com"))
+    assert(MailSettingsDto.listed(l, "x@ads.example"))
+    assert(MailSettingsDto.listed(l, "y@news.example"))
+    assert(!MailSettingsDto.listed(l, "nospam@example.com.evil"))
+    assert(!MailSettingsDto.listed(l, "z@example.com"))
+  }
+
   test("検索の構文: 含まない語・相対の期間・場所・書き戻し") {
     val q = skereru.shared.SearchQuery.parse(
       "from:\"山田 太郎\" -広告 -\"定期 配信\" newer_than:7d in:anywhere before:2026/2/1 smaller:500k 見積"

@@ -294,6 +294,32 @@ final class MailService(mail: MailStore,
     } yield Right(found.size)
   }
 
+  /**
+   * 送信元をブロックする（受信を拒否する差出人に足す。今後届くものは既読にしてゴミ箱へ入れる）。
+   * trashExisting なら、これまでに届いたこの差出人のメールもゴミ箱へ移す。移した数を返す。
+   */
+  def blockSender(userId: UUID, r: BlockSenderReq): Res[Int] = {
+    val a = r.address.trim.toLowerCase
+    if !Address.valid(Address.toAscii(a)) then IO.pure(Left(AppError(ErrorCode.BlockSenderInvalid)))
+    else
+      users.settings(userId).flatMap { st =>
+        if st.rejectSenders.contains(a) then IO.pure(Right(()))
+        else if st.rejectSenders.size >= MailSettingsDto.MaxSenders then
+          IO.pure(Left(AppError(ErrorCode.BlockSendersTooMany)))
+        else users.saveSettings(userId, st.copy(rejectSenders = st.rejectSenders :+ a)).as(Right(()))
+      }.flatMap {
+        case Left(e) => IO.pure(Left(e))
+        case Right(_) if !r.trashExisting => IO.pure(Right(0))
+        case Right(_) =>
+          mail.idsFrom(userId, a, 10_000).flatMap(ids =>
+            ids.grouped(1000).toList.traverse[IO, Either[AppError, Int]](g =>
+              update(userId, UpdateMessagesReq.of(g).copy(delete = Some(true)))
+            )
+              .map(_.foldLeft[Either[AppError, Int]](Right(0))((acc, x) => acc.flatMap(n => x.map(n + _))))
+          )
+      }
+  }
+
   def emptyMailbox(userId: UUID, boxId: UUID): Res[Int] =
     mail.mailbox(boxId).flatMap {
       case Some(b) if b.userId == userId && b.specialUse.exists(u => u == SpecialUse.Trash || u == SpecialUse.Junk) =>

@@ -28,6 +28,11 @@ object ApiCatalog {
       "/api/messages/update",
       "まとめての変更 {ids, seen?, flagged?, moveTo?: mailboxId, spam?: true|false, delete?: true}"
     ),
+    Endpoint(
+      "POST",
+      "/api/me/blocked-senders",
+      "送信元をブロック（今後届くものは既読にしてゴミ箱へ） {address, trashExisting: これまでのメールもゴミ箱へ移すか} → {count: 移した数}"
+    ),
     Endpoint("GET", "/api/messages/{messageId}/compose?mode=reply|replyAll|forward", "返信・転送の初期値"),
     Endpoint("POST", "/api/uploads", "添付ファイルを送る（multipart/form-data の file）"),
     Endpoint("GET", "/api/uploads/{uploadId}", "送ったファイルの中身（本文に入れる画像は、img の src にこの URL を書くと本文の途中に表示される）"),

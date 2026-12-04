@@ -264,7 +264,8 @@ final class MeRoutes(users: UserStore,
     val dateOk = (d: Option[String]) => d.forall(v => scala.util.Try(java.time.LocalDate.parse(v)).isSuccess)
     if x.signature.length > 10_000 || x.vacation.body.length > 10_000 then Left("署名・自動返信の本文が長すぎます")
     else if !dateOk(x.vacation.startDate) || !dateOk(x.vacation.endDate) then Left("日付は yyyy-MM-dd で指定してください")
-    else if x.allowSenders.size > 1000 || x.blockSenders.size > 1000 then Left("許可・拒否の差出人が多すぎます")
+    else if List(x.allowSenders, x.blockSenders, x.rejectSenders).exists(_.size > MailSettingsDto.MaxSenders) then
+      Left("許可・拒否の差出人が多すぎます")
     else if x.savedSearches.size > MaxSavedSearches then Left(s"保存できる検索は $MaxSavedSearches 件までです")
     else if x.savedSearches.exists(v =>
         v.name.trim.isEmpty || v.name.length > 60 || v.query.trim.isEmpty || v.query.length > 1000
@@ -273,13 +274,15 @@ final class MeRoutes(users: UserStore,
     else
       Right(x.copy(
         pageSize = math.max(10, math.min(200, x.pageSize)),
-        allowSenders = x.allowSenders.map(_.trim.toLowerCase).filter(_.nonEmpty).distinct,
-        blockSenders = x.blockSenders.map(_.trim.toLowerCase).filter(_.nonEmpty).distinct,
+        allowSenders = senders(x.allowSenders),
+        blockSenders = senders(x.blockSenders),
+        rejectSenders = senders(x.rejectSenders),
         savedSearches = x.savedSearches.map(v => SavedSearchDto(v.name.trim, v.query.trim))
       ))
   }
 
   private val MaxSavedSearches = 50
+  private def senders(l: List[String]) = l.map(_.trim.toLowerCase).filter(_.nonEmpty).distinct
 
   private def forwards(r: FilterRuleReq): Boolean = r.actions.exists(_.kind == RuleAction.Forward)
   private def needSend = err(ErrorCode.RuleForwardNeedsSend)

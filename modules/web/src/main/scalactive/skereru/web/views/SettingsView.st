@@ -26,6 +26,7 @@ case class State(tab: RV[String] = RV("general"),
                  vacContacts: RV[Boolean] = RV(false),
                  allow: RV[String] = RV(""),
                  block: RV[String] = RV(""),
+                 reject: RV[String] = RV(""),
                  rules: RV[List[FilterRuleDto]] = RV(Nil),
                  editing: RV[Option[(Option[UUID], FilterRuleReq)]] = RV(None),
                  // Gmail のフィルタから置き換えた規則（選んでから登録する）と、選んだものの番号
@@ -73,7 +74,7 @@ def mounted(s: State): Unit = {
     s.signature := x.signature; s.conversation := x.conversationView; s.pane := x.readingPane; s.images := x.alwaysShowImages; s.pageSize := x.pageSize.toString; s.undoSecs := x.undoSendSeconds.toString
     s.vacOn := x.vacation.enabled; s.vacSubject := x.vacation.subject; s.vacBody := x.vacation.body
     s.vacStart := x.vacation.startDate.getOrElse(""); s.vacEnd := x.vacation.endDate.getOrElse(""); s.vacContacts := x.vacation.contactsOnly
-    s.allow := x.allowSenders.mkString("\n"); s.block := x.blockSenders.mkString("\n")
+    s.allow := x.allowSenders.mkString("\n"); s.block := x.blockSenders.mkString("\n"); s.reject := x.rejectSenders.mkString("\n")
   }
   loadRules(s)
   ruleFromSearch(s)
@@ -92,9 +93,12 @@ def lines(v: String): List[String] = v.split("\n").map(_.trim).filter(_.nonEmpty
 def opt(v: String): Option[String] = Option(v.trim).filter(_.nonEmpty)
 
 def save(s: State): Unit = {
-  val x = MailSettingsDto(s.signature.v, VacationDto(s.vacOn.v, s.vacSubject.v, s.vacBody.v, opt(s.vacStart.v), opt(s.vacEnd.v), s.vacContacts.v),
-    s.images.v, lines(s.allow.v), lines(s.block.v), s.conversation.v, s.pageSize.v.toIntOption.getOrElse(50),
-    s.undoSecs.v.toIntOption.getOrElse(10), s.pane.v, Store.settings.v.savedSearches)
+  // この画面に欄のない設定（保存した検索など）は、今の値のまま残す
+  val x = Store.settings.v.copy(signature = s.signature.v,
+    vacation = VacationDto(s.vacOn.v, s.vacSubject.v, s.vacBody.v, opt(s.vacStart.v), opt(s.vacEnd.v), s.vacContacts.v),
+    alwaysShowImages = s.images.v, allowSenders = lines(s.allow.v), blockSenders = lines(s.block.v), rejectSenders = lines(s.reject.v),
+    conversationView = s.conversation.v, pageSize = s.pageSize.v.toIntOption.getOrElse(50),
+    undoSendSeconds = s.undoSecs.v.toIntOption.getOrElse(10), readingPane = s.pane.v)
   Store.saveSettings(x) { _ => Toasts.show("保存しました"); Store.changed() }
 }
 
@@ -506,6 +510,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
           一覧の「🚫」で報告すると、あなたの判定の傾向を学習します。</p>
         <label class="field"><span>常に受け取る差出人（1行に1つ。アドレス・@ドメイン）</span><textarea v-model="s.allow" rows="5" placeholder="boss@example.com&#10;@partner.example"></textarea></label>
         <label class="field"><span>常に迷惑メールにする差出人</span><textarea v-model="s.block" rows="5"></textarea></label>
+        <label class="field"><span>受信を拒否する差出人（届いたら既読にしてゴミ箱へ入れます。メールの詳細の「この送信元をブロック」でも足せます）</span><textarea v-model="s.reject" rows="5"></textarea></label>
       </section>
       <button class="primary" @click="save(s)">保存</button>
     </template>

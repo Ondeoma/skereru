@@ -185,6 +185,31 @@ def fileTitle(a: AttachmentDto): String =
 def previews(s: State) = s.preview.mapC(_.toList)
 def unsubscribe(m: MessageDetailDto): Option[String] =
   m.listUnsubscribe.flatMap(u => "<(https://[^>]+)>".r.findFirstMatchIn(u).map(_.group(1)))
+// ---------------------------------------------------------------- 送信元のブロック
+
+def sender(m: MessageDetailDto): Option[String] = m.summary.from.map(_.address.trim.toLowerCase).filter(_.nonEmpty)
+def mine(a: String): Boolean = Store.me.v.exists(_.addresses.exists(_.address.equalsIgnoreCase(a)))
+/** ブロックできる（自分のアドレスでなく、まだブロックしていない）. */
+def blockable(m: MessageDetailDto) = Store.settings.mapC(st => sender(m).exists(a => !mine(a) && !st.rejectSenders.contains(a)))
+def blocked(m: MessageDetailDto) = Store.settings.mapC(st => sender(m).exists(st.rejectSenders.contains))
+
+/** この送信元をブロックする（今後のメールは既読にしてゴミ箱へ。これまでのメールもゴミ箱へ移すかを選ぶ）. */
+def block(s: State, m: MessageDetailDto): Unit = sender(m).foreach { a =>
+  Dialog.choose(s"$a をブロックしますか？\n今後このアドレスから届くメールは、既読にしてゴミ箱へ入れます（ゴミ箱のメールは一定の期間が過ぎると消えます）。",
+    List("all" -> "これまでに届いたメールもゴミ箱へ移す", "future" -> "今後届くメールだけ"), "ブロック", danger = true, radio = true) { v =>
+    Toasts.report(Api.post[UpdatedDto]("/api/me/blocked-senders", BlockSenderReq(a, v == "all").asJson)) { r =>
+      Store.loadSettings()
+      Toasts.show(if (r.count > 0) s"$a をブロックし、${r.count} 件をゴミ箱へ移しました" else s"$a をブロックしました")
+      Store.changed()
+      if (r.count > 0) back(s)
+    }
+  }
+}
+
+def unblock(m: MessageDetailDto): Unit = sender(m).foreach { a =>
+  Store.saveSettings(Store.settings.v.copy(rejectSenders = Store.settings.v.rejectSenders.filterNot(_ == a)))(_ => Toasts.show(s"$a のブロックを解除しました"))
+}
+
 def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m.summary.id)) "msg open" else "msg")
 </script>
 
@@ -269,6 +294,8 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
           <button @click="reply(m, &quot;replyAll&quot;)">↩︎ 全員に返信</button>
           <button @click="reply(m, &quot;forward&quot;)">↪︎ 転送</button>
           <a v-for="u in unsubscribe(m).toList" class="btn ghost small" :href="u" target="_blank" rel="noopener noreferrer">配信停止</a>
+          <button v-if="blockable(m)" class="ghost small block" title="このアドレスから届くメールを、今後は既読にしてゴミ箱へ入れます" @click="block(s, m)">⛔ この送信元をブロック</button>
+          <button v-if="blocked(m)" class="ghost small" title="受信の拒否をやめ、このアドレスのメールをまた受信トレイに入れます" @click="unblock(m)">ブロックを解除</button>
         </div>
       </template>
     </div>
@@ -321,6 +348,8 @@ a.save:hover { color: var(--accent); text-decoration: none; }
 .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .86rem; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem .4rem 1.2rem 3.6rem; }
 .actions button { border-radius: 18px; padding: .4rem 1rem; }
+.actions .block { margin-left: auto; color: var(--muted); }
+.actions .block:hover { color: var(--danger); }
 @media (max-width: 720px) {
   .subject { margin: .8rem; }
   .msg { margin: 0; }

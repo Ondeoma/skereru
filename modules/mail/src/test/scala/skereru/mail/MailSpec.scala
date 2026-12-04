@@ -292,6 +292,33 @@ class MailSpec extends CatsEffectSuite {
     } yield ()
   }
 
+  withEnv("検索: 含まない語・相対の期間・in:anywhere") { e =>
+    def find(q: String) =
+      e.mail.list(e.alice._1, None, MailQuery.parse(q), false, 0, 50, e.cfg.zone).map(_._1.map(_._1.subject).toSet)
+    for {
+      _ <- send(e, "smtps", e.bob, List(e.alice._2), "検索テスト 請求書", "今月の請求")
+      _ <- send(e, "smtps", e.bob, List(e.alice._2), "検索テスト 広告", "セールのお知らせ")
+      all <- find("検索テスト")
+      noAd <- find("検索テスト -広告")
+      newer <- find("検索テスト newer_than:1d")
+      older <- find("検索テスト older_than:1d")
+      // 広告をゴミ箱へ移すと、全体の検索からは消え、in:anywhere なら出る
+      inbox <- e.mail.special(e.alice._1, SpecialUse.Inbox)
+      trash <- e.mail.special(e.alice._1, SpecialUse.Trash)
+      ads <- e.mail.list(e.alice._1, inbox.map(_.id), MailQuery.parse("広告"), false, 0, 10, e.cfg.zone)
+      _ <- e.mail.moveMessages(e.alice._1, ads._1.map(_._1.id), trash.get.id)
+      afterTrash <- find("検索テスト")
+      anywhere <- find("検索テスト in:anywhere")
+    } yield {
+      assertEquals(all, Set("検索テスト 請求書", "検索テスト 広告"))
+      assertEquals(noAd, Set("検索テスト 請求書"))
+      assertEquals(newer, all)
+      assertEquals(older, Set.empty[String])
+      assertEquals(afterTrash, Set("検索テスト 請求書"))
+      assertEquals(anywhere, all)
+    }
+  }
+
   withEnv("POP3 で読み、削除できる") { e =>
     for {
       _ <- send(e, "smtps", e.bob, List(e.alice._2), "POP3 テスト", "pop body")

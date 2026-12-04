@@ -9,9 +9,11 @@ import java.util.UUID
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
 // スレッド（会話）の表示。最新と未読のメッセージを開き、HTML は sandbox の iframe で表示する
-case class Props(id: String)
+// pane: 一覧の右の閲覧ペインに開いている（戻る・アーカイブなどでは、ペインを閉じる）
+case class Props(messageId: String, pane: Boolean = false)
 
-case class State(thread: RV[Option[ThreadDto]] = RV(None),
+case class State(pane: Boolean = false,
+                 thread: RV[Option[ThreadDto]] = RV(None),
                  open: RV[List[UUID]] = RV(Nil),
                  images: RV[List[UUID]] = RV(Nil),
                  details: RV[List[UUID]] = RV(Nil),
@@ -22,7 +24,7 @@ case class State(thread: RV[Option[ThreadDto]] = RV(None),
                  // 添付のプレビュー（表示できる添付の一覧と、開いている番号）
                  preview: RV[Option[(List[(String, String, String, String)], Int)]] = RV(None))
 
-def initState() = State()
+def initState(props: Props) = State(pane = props.pane)
 
 // ---------------------------------------------------------------- skawau に保存
 
@@ -75,14 +77,14 @@ def addToCalendar(m: MessageDetailDto): Unit =
 
 def statusClass(s: State, m: MessageDetailDto, p: String) = invite(s, m).mapC(i => if (i.flatMap(_.myStatus).contains(p)) "small on" else "small")
 
-def uuid(props: Props): Option[UUID] = scala.util.Try(UUID.fromString(props.id)).toOption
+def uuid(props: Props): Option[UUID] = scala.util.Try(UUID.fromString(props.messageId)).toOption
 
 def load(s: State, props: Props, first: Boolean): Unit = uuid(props).foreach { id =>
   Api.thread(id).onComplete {
     case scala.util.Success(t) =>
       s.thread := Some(t)
       loadInvites(s, t)
-      pageTitle(if (t.subject.isEmpty) "(件名なし)" else t.subject)
+      if (!s.pane) pageTitle(if (t.subject.isEmpty) "(件名なし)" else t.subject)
       if (first) {
         // 最後のメッセージと、開いたもの・未読だったものを開く
         val unread = t.messages.filterNot(_.summary.seen).map(_.summary.id)
@@ -96,7 +98,7 @@ def load(s: State, props: Props, first: Boolean): Unit = uuid(props).foreach { i
 def mounted(s: State, props: Props): Unit = {
   def last: Option[MessageDetailDto] = s.thread.v.flatMap(_.messages.lastOption)
   s.unregister := Some(Shortcuts.register(
-    "u" -> (() => back()), "Escape" -> (() => back()),
+    "u" -> (() => back(s)), "Escape" -> (() => back(s)),
     "r" -> (() => last.foreach(reply(_, "reply"))), "a" -> (() => last.foreach(reply(_, "replyAll"))), "f" -> (() => last.foreach(reply(_, "forward"))),
     "e" -> (() => archive(s)), "#" -> (() => remove(s)), "b" -> (() => snooze(s))
   ))
@@ -115,13 +117,14 @@ def toggleDetails(s: State, id: UUID): Unit = s.details := (if (s.details.v.cont
 
 def ids(s: State): List[UUID] = s.thread.v.toList.flatMap(_.messages.map(_.summary.id))
 
-def back(): Unit = if (dom.window.history.length > 1) dom.window.history.back() else Router.go("/mail/inbox")
+def back(s: State): Unit =
+  if (s.pane) ReadingPane.close() else if (dom.window.history.length > 1) dom.window.history.back() else Router.go("/mail/inbox")
 
 def act(s: State, r: UpdateMessagesReq, msg: String, leave: Boolean): Unit =
-  Toasts.report(Api.update(r)) { _ => Toasts.show(msg); Store.changed(); if (leave) back() }
+  Toasts.report(Api.update(r)) { _ => Toasts.show(msg); Store.changed(); if (leave) back(s) }
 
 def archive(s: State): Unit = Store.special(SpecialUse.Archive).foreach(a => act(s, UpdateMessagesReq.of(ids(s)).copy(moveTo = Some(a.id)), "アーカイブしました", true))
-def snooze(s: State): Unit = Store.snooze(ids(s))(() => back())
+def snooze(s: State): Unit = Store.snooze(ids(s))(() => back(s))
 def remove(s: State): Unit = act(s, UpdateMessagesReq.of(ids(s)).copy(delete = Some(true)), "削除しました", true)
 def spam(s: State, yes: Boolean): Unit =
   act(s, UpdateMessagesReq.of(ids(s)).copy(spam = Some(yes)), if (yes) "迷惑メールとして報告しました" else "迷惑メールではないと報告しました", true)
@@ -131,7 +134,7 @@ def move(s: State): Unit = {
   Dialog.choose("移動先のメールボックス", choices, "移動") { id => act(s, UpdateMessagesReq.of(ids(s)).copy(moveTo = Some(UUID.fromString(id))), "移動しました", true) }
 }
 def star(s: State, m: MessageDetailDto): Unit =
-  Toasts.report(Api.update(UpdateMessagesReq.of(List(m.summary.id)).copy(flagged = Some(!m.summary.flagged))))(_ => load(s, Props(m.summary.id.toString), false))
+  Toasts.report(Api.update(UpdateMessagesReq.of(List(m.summary.id)).copy(flagged = Some(!m.summary.flagged))))(_ => load(s, Props(m.summary.id.toString, s.pane), false))
 def isJunk(m: MessageDetailDto): Boolean = Store.mailboxes.v.find(_.id == m.summary.mailboxId).exists(_.specialUse.contains(SpecialUse.Junk))
 def anyJunk(s: State) = s.thread.mapC(_.exists(_.messages.exists(isJunk)))
 
@@ -186,9 +189,10 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
 </script>
 
 <template>
-  <div class="thread">
+  <div :class='if (s.pane) "thread in-pane" else "thread"'>
     <div class="bar">
-      <button class="ghost" title="一覧に戻る" @click="back()">←</button>
+      <button v-if="s.pane" class="ghost" title="閉じる（Esc）" @click="back(s)">✕</button>
+      <button v-else class="ghost" title="一覧に戻る" @click="back(s)">←</button>
       <button class="ghost" title="アーカイブ（受信トレイから外して保管します。検索や「アーカイブ」からいつでも見られます）" @click="archive(s)">🗄</button>
       <button class="ghost" title="スヌーズ（指定した日時まで一覧から隠し、その日時に受信トレイへ戻す）" @click="snooze(s)">⏰</button>
       <button v-if="anyJunk(s).mapC(!_)" class="ghost" title="迷惑メールとして報告（迷惑メールに移し、今後の判定に学ばせます）" @click="spam(s, true)">🚫</button>
@@ -282,6 +286,11 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
 .ibtns { margin-top: .5rem; gap: .4rem; flex-wrap: wrap; }
 .ibtns .on { background: var(--accent-weak); color: var(--accent); border-color: var(--accent); }
 .thread { padding-bottom: 6rem; }
+/* 閲覧ペインの中では、ペインの上端に付ける（ペインが自分でスクロールする） */
+.in-pane { padding-bottom: 2rem; }
+.in-pane .bar { top: 0; }
+.in-pane .subject { margin-left: 1.4rem; }
+.in-pane .msg { margin: 0 .6rem; }
 .bar { position: sticky; top: var(--header); z-index: 50; display: flex; align-items: center; gap: .2rem; padding: .35rem .8rem; background: var(--bg);
   border-bottom: 1px solid var(--line); min-height: 46px; }
 .sep { width: 1px; height: 20px; background: var(--line); margin: 0 .3rem; }

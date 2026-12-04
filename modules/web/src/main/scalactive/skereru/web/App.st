@@ -9,7 +9,7 @@ import skereru.web.views.*
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
 // 画面全体の枠: ヘッダー（検索・設定・メニュー）、左のメールボックスの一覧、ルートごとの画面、作成画面
-case class State(ready: RV[Boolean] = RV(false), menu: RV[Boolean] = RV(false), q: RV[String] = RV(""))
+case class State(ready: RV[Boolean] = RV(false), menu: RV[Boolean] = RV(false))
 
 def initState() = State()
 
@@ -21,7 +21,7 @@ val routes: PathPatternRoutes = List(
   ("/snoozed", _ => MailView()),
   (Store.ScheduledPath, _ => ScheduledView()),
   ("/contacts", _ => ContactsView()),
-  ("/m/:id", r => ThreadView(id = r.pathname.groups("id"))),
+  ("/m/:id", r => ThreadView(messageId = r.pathname.groups("id"))),
   ("/settings", _ => SettingsView()),
   ("/admin", _ => AdminView()),
   ("/login", _ => LoginView()),
@@ -45,14 +45,18 @@ def mounted(s: State): Unit = {
     Store.loadMailboxes().foreach(_ => s.ready := true)
     Store.connect()
   }
-  // 検索欄に今の検索の条件を出す
-  Router.query.v.get("q").foreach(s.q := _)
+  // 検索欄に今の検索の条件を出す（検索の画面から離れたら空にする）
+  Search.text := Search.current.getOrElse("")
+  watch(Router.href, false)((_, _) => Search.text := Search.current.getOrElse(""))
 }
 
-def search(s: State): Unit = {
-  val q = s.q.v.trim
-  Router.go(if (q.isEmpty) "/mail/inbox" else "/search?q=" + Api.enc(q))
-}
+def search(): Unit = Search.go(Search.text.v)
+
+/** 保存した検索. 今その検索を開いているなら強調する. */
+def savedClass(v: SavedSearchDto) = Router.href.mapC(_ => if (Search.current.contains(v.query)) "box active" else "box")
+def savedSearches = Store.settings.mapC(_.savedSearches)
+def hasSaved = savedSearches.mapC(_.nonEmpty)
+def openSaved(v: SavedSearchDto): Unit = { Store.nav := false; Search.go(v.query) }
 
 def logout(): Unit = Api.logout().onComplete(r => dom.window.location.href = r.getOrElse("/"))
 
@@ -94,9 +98,13 @@ def go(b: MailboxDto): Unit = { Store.nav := false; Router.go("/mail/" + Store.b
   <header class="top">
     <button v-if="loggedIn" class="ghost icon only-sp" title="フォルダの一覧" @click="Store.nav := !Store.nav.v">☰</button>
     <RouterLink to="/mail/inbox" class="logo"><span class="brand"><img :src='AppNames.logo("/logo.svg").v' alt="" height="30" class="brand-logo"><span class="hide-sp">{{ AppNames.self }}</span></span></RouterLink>
-    <form v-if="loggedIn" class="search" @submit.prevent="search(s)">
+    <form v-if="loggedIn" class="search" @submit.prevent="search()" v-click-outside="if (Search.panel.v) Search.panel := false">
       <span class="lens">🔍</span>
-      <input type="search" v-model="s.q" placeholder="メールを検索（例: from:taro has:attachment 見積）">
+      <input type="search" v-model="Search.text" placeholder="メールを検索（例: from:taro has:attachment 見積）">
+      <button type="button" class="ghost adv" title="詳しい条件で探す（差出人・期間・サイズ・場所など）" aria-label="検索オプション" @click="Search.panel := !Search.panel.v">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+      </button>
+      <SearchPanel v-if="Search.panel" />
     </form>
     <div class="spacer"></div>
     <!-- RouterLink には title を付けられないので、普通のリンクにする -->
@@ -125,6 +133,13 @@ def go(b: MailboxDto): Unit = { Store.nav := false; Router.go("/mail/" + Store.b
       <a v-for="v in Store.virtualLists" :key="v.path" :class="pathClass(v.path)" :href="v.path" :title="v.tip" @click.prevent="goPath(v.path)">
         <span class="ic">{{ v.icon }}</span><span class="grow name">{{ v.title }}</span>
       </a>
+      <div v-if="hasSaved" class="sect"><span class="grow">保存した検索</span></div>
+      <div v-for="v in savedSearches" :key="v.name" class="saved">
+        <a :class="savedClass(v)" :href='"/search?q=" + Api.enc(v.query)' :title="v.query" @click.prevent="openSaved(v)">
+          <span class="ic">🔎</span><span class="grow name">{{ v.name }}</span>
+        </a>
+        <button class="ghost del" title="この保存した検索を削除" @click="Search.remove(v)">✕</button>
+      </div>
       <a :class="pathClass(Store.ScheduledPath)" href="/scheduled" title="予約した送信（送る前なら取り消せます）" @click.prevent="goPath(Store.ScheduledPath)">
         <span class="ic">🕒</span><span class="grow name">予約済み</span>
       </a>
@@ -145,7 +160,8 @@ def go(b: MailboxDto): Unit = { Store.nav := false; Router.go("/mail/" + Store.b
     <div v-if="loggedIn" class="grip only-pc" title="ドラッグでサイドバーの幅を変える（ダブルクリックで元に戻す）" @pointerdown="SideWidth.start(event)" @dblclick="SideWidth.reset()"></div>
     <div v-if="Store.nav" class="scrim only-sp" @click="Store.nav := false"></div>
     <main>
-      <RouterComponent v-if="s.ready" :routes="routes" />
+      <!-- クエリ（ページ・閲覧ペインのメール・検索）が変わっても画面は作り直さない（一覧が URL を見て読み直す） -->
+      <RouterComponent v-if="s.ready" :routes="routes" :reloadOnQueryChange="false" />
     </main>
   </div>
   <div class="composers">
@@ -172,7 +188,11 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
   background: var(--bg); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 800; font-size: 1.2rem; color: var(--accent); letter-spacing: .02em; display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
 .brand img { display: block; border-radius: 8px; width: auto; max-width: 120px; }
-.search { flex: 0 1 680px; display: flex; align-items: center; background: var(--side); border-radius: 10px; padding: 0 .6rem; margin-left: 1.2rem; }
+.search { position: relative; flex: 0 1 680px; display: flex; align-items: center; background: var(--side); border-radius: 10px; padding: 0 .3rem 0 .6rem; margin-left: 1.2rem; }
+.adv { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.saved { position: relative; }
+.saved .del { position: absolute; right: .6rem; top: 50%; transform: translateY(-50%); padding: 0 .3rem; font-size: .75rem; opacity: 0; }
+.saved:hover .del, .saved .del:focus { opacity: .7; }
 .search:focus-within { background: var(--bg); box-shadow: var(--shadow); }
 .search input { border: none; background: transparent; box-shadow: none !important; width: 100%; padding: .55rem .4rem; }
 .lens { opacity: .6; }

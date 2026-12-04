@@ -210,7 +210,13 @@ object VacationDto {
 }
 
 /** 個人の設定（署名・自動返信・画像の表示・許可/拒否する差出人）. */
-/** undoSendSeconds: 送信を取り消せる時間（0 ならすぐ送る）. */
+/** 保存した検索（サイドバーに出し、押すとその条件で探す）. */
+final case class SavedSearchDto(name: String, query: String) derives Encoder.AsObject, Decoder
+
+/**
+ * undoSendSeconds: 送信を取り消せる時間（0 ならすぐ送る）. readingPane: 一覧で選んだメールを右のペインに開く.
+ * savedSearches: 保存した検索.
+ */
 final case class MailSettingsDto(signature: String,
                                  vacation: VacationDto,
                                  alwaysShowImages: Boolean,
@@ -218,7 +224,9 @@ final case class MailSettingsDto(signature: String,
                                  blockSenders: List[String],
                                  conversationView: Boolean,
                                  pageSize: Int,
-                                 undoSendSeconds: Int = 10) derives Encoder.AsObject, Decoder
+                                 undoSendSeconds: Int = 10,
+                                 readingPane: Boolean = false,
+                                 savedSearches: List[SavedSearchDto] = Nil) derives Encoder.AsObject, Decoder
 
 object MailSettingsDto {
   val default: MailSettingsDto = MailSettingsDto("", VacationDto.empty, false, Nil, Nil, true, 50)

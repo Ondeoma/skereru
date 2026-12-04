@@ -1,8 +1,9 @@
 package skereru.core
 
+import skereru.shared.SearchQuery
+
 /**
- * 画面・API の検索の構文（Gmail に近い）。
- * from:a to:b subject:c has:attachment is:unread is:read is:starred is:unstarred is:snoozed in:受信トレイ before:2024-01-01 after:2024-01-01 larger:1M smaller:100K と自由な語。
+ * 画面・API の検索の条件. 構文の読み方は [[SearchQuery]]（画面と共有）で、ここでは日付・大きさ・期間を値に直す.
  */
 final case class MailQuery(
   words: List[String],
@@ -18,53 +19,43 @@ final case class MailQuery(
   larger: Option[Long],
   smaller: Option[Long],
   /** is:snoozed（スヌーズ中のものだけ）。指定がなければスヌーズ中のものは出さない。 */
-  snoozed: Option[Boolean] = None)
+  snoozed: Option[Boolean] = None,
+  /** -語（含まない語）. */
+  exclude: List[String] = Nil,
+  /** newer_than:（この日数より新しい）・older_than:（この日数より古い）. */
+  newerDays: Option[Int] = None,
+  olderDays: Option[Int] = None) {
+
+  /** in:anywhere（ゴミ箱・迷惑メールも探す）. */
+  def anywhere: Boolean = in.exists(_.equalsIgnoreCase(SearchQuery.Anywhere))
+
+  /** 探すメールボックスの名前（in: のうち anywhere 以外）. */
+  def inBox: Option[String] = in.filterNot(_ => anywhere)
+}
 
 object MailQuery {
-  private def size(s: String): Option[Long] = {
-    val t = s.trim.toUpperCase
-    val (num, mul) = t.lastOption match {
-      case Some('K') => (t.dropRight(1), 1024L)
-      case Some('M') => (t.dropRight(1), 1024L * 1024)
-      case Some('G') => (t.dropRight(1), 1024L * 1024 * 1024)
-      case _ => (t, 1L)
-    }
-    num.toDoubleOption.map(d => (d * mul).toLong)
-  }
 
-  /** 語に分ける（"…" で囲めば空白を含められる）。 */
-  def tokens(q: String): List[String] =
-    """(\S+:"[^"]*"|"[^"]*"|\S+)""".r.findAllIn(q).toList.map(_.replace("\"", ""))
+  def parse(q: String): MailQuery = from(SearchQuery.parse(q))
 
-  def parse(q: String): MailQuery = {
-    val empty = MailQuery(Nil, Nil, Nil, Nil, None, None, None, None, None, None, None, None)
-    tokens(q).foldLeft(empty) {
-      (m, t) =>
-        {
-          val i = t.indexOf(':')
-          val (k, v) = if i > 0 then (t.substring(0, i).toLowerCase, t.substring(i + 1)) else ("", t)
-          def date = scala.util.Try(java.time.LocalDate.parse(v.replace('/', '-'))).toOption
-          k match {
-            case "from" if v.nonEmpty => m.copy(from = m.from :+ v)
-            case "to" if v.nonEmpty => m.copy(to = m.to :+ v)
-            case "subject" if v.nonEmpty => m.copy(subject = m.subject :+ v)
-            case "has" if v.equalsIgnoreCase("attachment") => m.copy(hasAttachment = Some(true))
-            case "is" => v.toLowerCase match {
-                case "unread" => m.copy(unread = Some(true))
-                case "read" => m.copy(unread = Some(false))
-                case "starred" => m.copy(starred = Some(true))
-                case "unstarred" => m.copy(starred = Some(false))
-                case "snoozed" => m.copy(snoozed = Some(true))
-                case _ => m.copy(words = m.words :+ t)
-              }
-            case "in" if v.nonEmpty => m.copy(in = Some(v))
-            case "before" if date.isDefined => m.copy(before = date)
-            case "after" if date.isDefined => m.copy(after = date)
-            case "larger" if size(v).isDefined => m.copy(larger = size(v))
-            case "smaller" if size(v).isDefined => m.copy(smaller = size(v))
-            case _ => if t.nonEmpty then m.copy(words = m.words :+ t) else m
-          }
-        }
-    }
+  def from(s: SearchQuery): MailQuery = {
+    def date(v: Option[String]) = v.flatMap(d => scala.util.Try(java.time.LocalDate.parse(d)).toOption)
+    MailQuery(
+      words = s.words,
+      from = s.from,
+      to = s.to,
+      subject = s.subject,
+      hasAttachment = s.hasAttachment,
+      unread = s.unread,
+      starred = s.starred,
+      in = s.in,
+      before = date(s.before),
+      after = date(s.after),
+      larger = s.larger.flatMap(SearchQuery.bytes),
+      smaller = s.smaller.flatMap(SearchQuery.bytes),
+      snoozed = s.snoozed,
+      exclude = s.exclude,
+      newerDays = s.newerThan.flatMap(SearchQuery.days),
+      olderDays = s.olderThan.flatMap(SearchQuery.days)
+    )
   }
 }

@@ -92,7 +92,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
     },
     Tool(
       "search_messages",
-      "メッセージを探す。query は自由な語と絞り込み（from:taro to:hanako subject:見積 has:attachment is:unread is:starred in:Sent before:2026-01-01 after:2026-01-01 larger:1M）。mailbox を指定するとその中だけ（省略時はゴミ箱・迷惑メール以外の全体）。",
+      "メッセージを探す。query は自由な語と絞り込み（from:taro to:hanako subject:見積 has:attachment is:unread is:starred in:Sent before:2026-01-01 after:2026-01-01 newer_than:7d larger:1M、-語 で含まないもの。in:anywhere でゴミ箱・迷惑メールも）。mailbox を指定するとその中だけ（省略時はゴミ箱・迷惑メール以外の全体）。",
       schema(
         Nil,
         "query" -> str("検索の条件（空なら新しい順）"),

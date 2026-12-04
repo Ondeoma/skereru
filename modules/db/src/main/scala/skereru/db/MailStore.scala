@@ -363,10 +363,14 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
     (if includeTrash then Fragment.empty else fr"and coalesce(b.special_use, '') not in ('trash', 'junk')") ++
     fr"order by m.internal_date, m.uid limit 200").query[MsgMeta].to[List])
 
+  /** 語の条件（本文の全文検索・件名・差出人・宛先のどれかに含む）。 */
+  private def wordCond(w: String): Fragment =
+    fr"(m.search_text &@ $w or lower(m.subject) like ${like(w)} or lower(coalesce(m.from_addr, '')) like ${like(w)} or lower(coalesce(m.from_name, '')) like ${like(w)} or lower(m.to_addrs) like ${like(w)})"
+
   /** 一覧・ID の一覧に共通の条件（mailboxId か、全体の検索）。 */
   private def listWhere(userId: UUID, mailboxId: Option[UUID], q: MailQuery, zone: ZoneId): Fragment = {
     def day(d: java.time.LocalDate) = d.atStartOfDay(zone).toInstant
-    val inBox: Option[Fragment] = q.in.map { n =>
+    val inBox: Option[Fragment] = q.inBox.map { n =>
       val name = SpecialUse.all.find(u => SpecialUse.label(u) == n || u.equalsIgnoreCase(n))
       name.fold(
         fr"m.mailbox_id in (select id from mailbox where user_id = $userId and lower(name) = ${n.toLowerCase})"
@@ -377,16 +381,15 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
     val conds: List[Fragment] = List(
       Some(fr"m.user_id = $userId"),
       mailboxId.map(b => fr"m.mailbox_id = $b"),
-      // 全体の検索ではゴミ箱と迷惑メールを除く（in: で指定したときは除かない）
+      // 全体の検索ではゴミ箱と迷惑メールを除く（in: で指定したとき・in:anywhere のときは除かない）
       Option.when(
         mailboxId.isEmpty && q.in.isEmpty
       )(fr"m.mailbox_id not in (select id from mailbox where user_id = $userId and special_use in ('trash', 'junk'))"),
       inBox
     ).flatten ++
       // 語の数に上限を付ける（LIKE を大量に並べた重い検索をさせない）
-      q.words.take(MaxTerms).map(w =>
-        fr"(m.search_text &@ $w or lower(m.subject) like ${like(w)} or lower(coalesce(m.from_addr, '')) like ${like(w)} or lower(coalesce(m.from_name, '')) like ${like(w)} or lower(m.to_addrs) like ${like(w)})"
-      ) ++
+      q.words.take(MaxTerms).map(wordCond) ++
+      q.exclude.take(MaxTerms).map(w => fr"not" ++ wordCond(w)) ++
       q.from.take(MaxTerms).map(f =>
         fr"(lower(coalesce(m.from_addr, '')) like ${like(f)} or lower(coalesce(m.from_name, '')) like ${like(f)})"
       ) ++
@@ -398,6 +401,12 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
         q.starred.map(s => if s then fr"'\Flagged' = any(m.flags)" else fr"not ('\Flagged' = any(m.flags))"),
         q.before.map(d => fr"m.internal_date < ${day(d)}"),
         q.after.map(d => fr"m.internal_date >= ${day(d)}"),
+        q.newerDays.map(n =>
+          fr"m.internal_date >= ${java.time.Instant.now().minus(java.time.Duration.ofDays(n.toLong))}"
+        ),
+        q.olderDays.map(n =>
+          fr"m.internal_date < ${java.time.Instant.now().minus(java.time.Duration.ofDays(n.toLong))}"
+        ),
         q.larger.map(n => fr"m.size > $n"),
         q.smaller.map(n => fr"m.size < $n"),
         // スヌーズ中のものは、is:snoozed のときだけ出す

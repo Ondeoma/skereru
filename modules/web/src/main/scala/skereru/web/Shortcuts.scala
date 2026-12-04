@@ -28,14 +28,21 @@ object Shortcuts {
   )
 
   val showHelp: RV[Boolean] = RV(false)
-  private var handlers: Map[String, () => Unit] = Map.empty
+  // 画面ごとの登録（新しいものが先頭）. 一覧の中に閲覧ペインを開いたときのように、画面が重なることがあるので、
+  // 外すときは自分の登録だけを外し、下の画面の同じキーを生き返らせる
+  private var layers: List[(Int, Map[String, () => Unit])] = Nil
+  private var seq = 0
   private var pendingG = false
 
   /** 画面のショートカットを登録する（同じキーは後から登録したものが勝つ）. 外すための関数を返す. */
   def register(keys: (String, () => Unit)*): () => Unit = {
-    handlers = handlers ++ keys
-    () => handlers = handlers -- keys.map(_._1)
+    seq += 1
+    val id = seq
+    layers = (id, keys.toMap) :: layers
+    () => layers = layers.filterNot(_._1 == id)
   }
+
+  private def handler(k: String): Option[() => Unit] = layers.iterator.flatMap(_._2.get(k)).nextOption()
 
   private def go(path: String): Unit = Router.go(path)
 
@@ -63,7 +70,7 @@ object Shortcuts {
           case "/" =>
             e.preventDefault()
             Option(dom.document.querySelector(".search input")).foreach(_.asInstanceOf[dom.HTMLInputElement].focus())
-          case other => handlers.get(other).foreach { f => e.preventDefault(); f() }
+          case other => handler(other).foreach { f => e.preventDefault(); f() }
         }
       }
   )

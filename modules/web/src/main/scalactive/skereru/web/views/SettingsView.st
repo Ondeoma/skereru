@@ -14,6 +14,7 @@ case class State(tab: RV[String] = RV("general"),
                  name: RV[String] = RV(""),
                  signature: RV[String] = RV(""),
                  conversation: RV[Boolean] = RV(true),
+                 pane: RV[Boolean] = RV(false),
                  images: RV[Boolean] = RV(false),
                  pageSize: RV[String] = RV("50"),
                  undoSecs: RV[String] = RV("10"),
@@ -69,12 +70,14 @@ def mounted(s: State): Unit = {
   Store.me.v.foreach(m => s.name := m.name)
   Api.get[MailSettingsDto]("/api/me/settings").foreach { x =>
     Store.settings := x
-    s.signature := x.signature; s.conversation := x.conversationView; s.images := x.alwaysShowImages; s.pageSize := x.pageSize.toString; s.undoSecs := x.undoSendSeconds.toString
+    s.signature := x.signature; s.conversation := x.conversationView; s.pane := x.readingPane; s.images := x.alwaysShowImages; s.pageSize := x.pageSize.toString; s.undoSecs := x.undoSendSeconds.toString
     s.vacOn := x.vacation.enabled; s.vacSubject := x.vacation.subject; s.vacBody := x.vacation.body
     s.vacStart := x.vacation.startDate.getOrElse(""); s.vacEnd := x.vacation.endDate.getOrElse(""); s.vacContacts := x.vacation.contactsOnly
     s.allow := x.allowSenders.mkString("\n"); s.block := x.blockSenders.mkString("\n")
   }
   loadRules(s)
+  ruleFromSearch(s)
+  watch(Router.href, false)((_, _) => ruleFromSearch(s))
   Api.get[List[NotifyTargetDto]]("/api/me/notify-targets").foreach(s.targets := _)
   loadPasswords(s)
   loadKeys(s)
@@ -91,8 +94,8 @@ def opt(v: String): Option[String] = Option(v.trim).filter(_.nonEmpty)
 def save(s: State): Unit = {
   val x = MailSettingsDto(s.signature.v, VacationDto(s.vacOn.v, s.vacSubject.v, s.vacBody.v, opt(s.vacStart.v), opt(s.vacEnd.v), s.vacContacts.v),
     s.images.v, lines(s.allow.v), lines(s.block.v), s.conversation.v, s.pageSize.v.toIntOption.getOrElse(50),
-    s.undoSecs.v.toIntOption.getOrElse(10))
-  Toasts.report(Api.put[MailSettingsDto]("/api/me/settings", x.asJson)) { saved => Store.settings := saved; Toasts.show("保存しました"); Store.changed() }
+    s.undoSecs.v.toIntOption.getOrElse(10), s.pane.v, Store.settings.v.savedSearches)
+  Store.saveSettings(x) { _ => Toasts.show("保存しました"); Store.changed() }
 }
 
 // ---------------------------------------------------------------- アイコン
@@ -119,6 +122,20 @@ def saveName(s: State): Unit =
 // ---------------------------------------------------------------- 振り分け
 
 def loadRules(s: State): Unit = Api.get[List[FilterRuleDto]]("/api/filters").foreach(s.rules := _)
+
+/**
+ * 検索の画面の「振り分けを作成」から来たとき（?rule=検索の条件）は、その条件を入れた新しい規則を開く.
+ * 設定の画面を開いたまま検索パネルから来ることもあるので、URL が変わったときにも確かめる.
+ */
+def ruleFromSearch(s: State): Unit = ReadingPane.param("rule").foreach { q =>
+  val sq = SearchQuery.parse(q)
+  val conds = Search.ruleConditions(sq)
+  s.tab := "filters"
+  newRule(s)
+  // 名前は、検索の結果に出す条件の札と同じ言い方にする（例: 差出人: 山田、「見積」を含む）
+  if (conds.nonEmpty) upd(s)(_.copy(name = Search.chips(sq).map(_._1).mkString("、").take(60), conditions = conds))
+  Router.replace("/settings?tab=filters")
+}
 
 def newRule(s: State): Unit = s.editing := Some((None, FilterRuleReq("", true, true, List(RuleConditionDto(RuleField.From, RuleOp.Contains, "", None)),
   List(RuleActionDto(RuleAction.Move, Store.mailboxes.v.find(_.specialUse.isEmpty).map(_.name))))))
@@ -382,6 +399,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
       <section class="panel">
         <h2>表示</h2>
         <label class="row"><input type="checkbox" v-model="s.conversation"> スレッド表示（同じ話題のメールをまとめる）</label>
+        <label class="row"><input type="checkbox" v-model="s.pane"> 閲覧ペイン（一覧でメールを選ぶと、右側に中身を表示する。広い画面のときだけ）</label>
         <label class="row"><input type="checkbox" v-model="s.images"> 外部の画像を常に表示する（送信者に開封が知られることがあります）</label>
         <div class="field"><span>1ページの件数</span><Combo :bind="Some(s.pageSize)" :options='Opt.names(List("25", "50", "100", "200"))' /></div>
         <div class="field" title="送信を押してから、この時間のあいだは送信を取り消せます"><span>送信の取り消し</span>

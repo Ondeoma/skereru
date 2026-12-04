@@ -68,6 +68,17 @@ object Store {
 
   def loadSettings(): Unit = Api.get[MailSettingsDto]("/api/me/settings").foreach(settings := _)
 
+  /** 設定を保存する（保存できたら onSaved を呼ぶ）. */
+  def saveSettings(x: MailSettingsDto)(onSaved: MailSettingsDto => Unit = _ => ()): Unit =
+    Toasts.report(Api.put[MailSettingsDto]("/api/me/settings", io.circe.syntax.EncoderOps(x).asJson)) { saved =>
+      settings := saved
+      onSaved(saved)
+    }
+
+  /** 保存した検索を書き換える. */
+  def updateSavedSearches(f: List[SavedSearchDto] => List[SavedSearchDto])(onSaved: => Unit = ()): Unit =
+    saveSettings(settings.v.copy(savedSearches = f(settings.v.savedSearches)))(_ => onSaved)
+
   def reloadMe(): Unit = Api.me().foreach(m => me := Some(m))
 
   /** skawau（ファイル共有）との連携の状態（作成の画面・スレッドの画面で「skawau から」「skawau に保存」を出すか）. */

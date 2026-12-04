@@ -8,6 +8,8 @@ import java.util.UUID
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
 // メッセージの一覧（メールボックス・検索の結果）。選んでまとめて整理できる
+// ページは URL の ?page= に残す（メールを開いて戻ったとき、同じページに戻るため）.
+// 閲覧ペインを使う設定なら、選んだメールを右側に開く（URL の ?open=）
 case class State(list: RV[List[MessageSummaryDto]] = RV(Nil),
                  total: RV[Int] = RV(0),
                  offset: RV[Int] = RV(0),
@@ -21,6 +23,8 @@ case class State(list: RV[List[MessageSummaryDto]] = RV(Nil),
                  selMenu: RV[Boolean] = RV(false),
                  loading: RV[Boolean] = RV(true),
                  key: RV[String] = RV(""),
+                 // 読み込んだ一覧の条件（ペインを開くなど、一覧に関係しない URL の変化では読み直さない）
+                 fetched: RV[String] = RV(""),
                  cursor: RV[Int] = RV(-1),
                  unregister: RV[Option[() => Unit]] = RV(None))
 
@@ -29,28 +33,54 @@ def initState() = State()
 /** URL から、表示するメールボックス（なければ全体の検索）と検索の条件を読む. */
 def route(): (Option[MailboxDto], String, Boolean) = {
   val p = new dom.URL(dom.window.location.href).pathname
-  val q = Router.query.v.getOrElse("q", "")
+  val q = ReadingPane.param("q").getOrElse("")
   if (p.startsWith("/search")) (None, q, true)
   else if (Store.virtualList(p).isDefined) (None, Store.virtualList(p).get.query, true)
   else (Store.boxByKey(if (p.startsWith("/mail/")) p.drop(6) else "inbox"), q, false)
 }
 
-def load(s: State): Unit = {
+/** 表示するページ（URL の ?page=. 1 から）. */
+def pageNo(): Int = ReadingPane.param("page").flatMap(_.toIntOption).filter(_ > 0).getOrElse(1)
+
+/** メールの画面に移る前の、一覧のスクロールの位置（URL ごと. 戻ってきたときに戻す）. */
+val scrolls = scala.collection.mutable.Map[String, Double]()
+
+/** 一覧を読む. force でなければ、一覧の条件（メールボックス・検索・ページ）が変わったときだけ読む. */
+def load(s: State, force: Boolean = true): Unit = {
   val (box, q, isSearch) = route()
   val key = box.map(_.id.toString).getOrElse("") + "|" + q
-  if (key != s.key.v) { s.offset := 0; clearSel(s); s.anchor := None; s.key := key }
-  if (box.isEmpty && !isSearch) { s.loading := false; s.list := Nil; s.total := 0 }
-  else {
-    pageTitle(box.map(Store.boxLabel).getOrElse(listTitle(q)))
-    Api.messages(box.map(_.id), q, s.offset.v, Store.settings.v.pageSize).onComplete { r =>
-      s.loading := false
-      r.fold(Toasts.error, l => {
-        s.list := l.items; s.total := l.total
-        // ほかのページも含めて選んでいる間は、表示していないメールの選択も残す
-        if (s.wide.v.isEmpty) s.selected := s.selected.v.filter(id => l.items.exists(_.id.toString == id))
-      })
+  if (key != s.key.v) { clearSel(s); s.anchor := None; s.cursor := -1; s.key := key }
+  val size = Store.settings.v.pageSize
+  val offset = (pageNo() - 1) * size
+  val fetchKey = s"$key|$offset|$size"
+  if (force || fetchKey != s.fetched.v) {
+    s.fetched := fetchKey
+    s.offset := offset
+    if (box.isEmpty && !isSearch) { s.loading := false; s.list := Nil; s.total := 0 }
+    else {
+      pageTitle(box.map(Store.boxLabel).getOrElse(listTitle(q)))
+      val at = ReadingPane.here()
+      Api.messages(box.map(_.id), q, offset, size).onComplete { r =>
+        s.loading := false
+        r.fold(Toasts.error, l => {
+          // 削除などで、表示していたページが無くなったときは最後のページへ
+          if (l.items.isEmpty && offset > 0 && l.total > 0) toPage((l.total - 1) / size + 1, replace = true)
+          else {
+            s.list := l.items; s.total := l.total
+            // ほかのページも含めて選んでいる間は、表示していないメールの選択も残す
+            if (s.wide.v.isEmpty) s.selected := s.selected.v.filter(id => l.items.exists(_.id.toString == id))
+            scrolls.remove(at).foreach(y => dom.window.setTimeout(() => dom.window.scrollTo(0, y.toInt), 0))
+          }
+        })
+      }
     }
   }
+}
+
+/** n ページ目へ（URL の ?page= を変える. 1 ページ目は付けない）. */
+def toPage(n: Int, replace: Boolean = false): Unit = {
+  val url = Router.withQuery(ReadingPane.here(), "page" -> Option.when(n > 1)(n.toString))
+  if (replace) Router.replace(url) else Router.go(url)
 }
 
 def mounted(s: State): Unit = {
@@ -60,11 +90,13 @@ def mounted(s: State): Unit = {
   def move(d: Int): Unit = if (s.list.v.nonEmpty) {
     s.cursor := math.max(0, math.min(s.list.v.size - 1, s.cursor.v + d))
     Option(dom.document.querySelectorAll(".list .row").item(s.cursor.v)).foreach(_.asInstanceOf[dom.HTMLElement].scrollIntoView(false))
+    // 閲覧ペインでメールを開いているときは、動かした先のメールを開く
+    if (ReadingPane.enabled && ReadingPane.openId.isDefined) cur.foreach(open(s, _))
   }
   def onTargets(f: => Unit): Unit = if (targets.nonEmpty) { if (s.selected.v.isEmpty) s.selected := targets.map(_.toString); f }
   s.unregister := Some(Shortcuts.register(
     "j" -> (() => move(1)), "k" -> (() => move(-1)),
-    "o" -> (() => cur.foreach(open)), "Enter" -> (() => cur.foreach(open)),
+    "o" -> (() => cur.foreach(open(s, _))), "Enter" -> (() => cur.foreach(open(s, _))),
     "x" -> (() => cur.foreach(m => toggle(s, m.id.toString, !isSel(s, m.id.toString).v))),
     "s" -> (() => cur.foreach(m => star(s, m))),
     "e" -> (() => onTargets(archive(s))),
@@ -73,7 +105,7 @@ def mounted(s: State): Unit = {
   ))
   load(s)
   watch(Store.tick, false)((_, _) => load(s))
-  watch(Router.href, false)((_, _) => load(s))
+  watch(Router.href, false)((_, _) => load(s, force = false))
 }
 
 def box = computed { Router.href.v; Store.mailboxes.v; route()._1 }
@@ -190,9 +222,42 @@ def star(s: State, m: MessageSummaryDto): Unit =
     s.list := s.list.v.map(x => if (x.id == m.id) x.copy(flagged = !m.flagged) else x)
   }
 
-def open(m: MessageSummaryDto): Unit =
+def open(s: State, m: MessageSummaryDto): Unit =
   if (m.draft) Toasts.report(Api.get[ComposeResumeDto](s"/api/drafts/${m.id}"))(r => Store.compose(r.req, r.uploads))
-  else Router.go(s"/m/${m.id}")
+  else if (ReadingPane.enabled) {
+    ReadingPane.open(m.id.toString)
+    s.cursor := s.list.v.indexWhere(_.id == m.id)
+    // 開くと既読になる（一覧の太字を外す）
+    s.list := s.list.v.map(x => if (x.id == m.id) x.copy(seen = true) else x)
+  } else {
+    scrolls(ReadingPane.here()) = dom.window.scrollY
+    Router.go(s"/m/${m.id}")
+  }
+
+// ---------------------------------------------------------------- 検索の条件の札
+
+/** 検索の結果を見ているときの、条件の札（表示・その条件を外した検索）. */
+def chips = computed { Router.href.v; Search.current.map(q => Search.chips(SearchQuery.parse(q))).getOrElse(Nil) }
+def searching = computed { Router.href.v; Search.current.isDefined }
+def currentQuery: String = Search.current.getOrElse("")
+
+// ---------------------------------------------------------------- 閲覧ペイン
+
+def paneMode = computed { Store.settings.v.readingPane && ReadingPane.wide.v }
+/** ペインに開くメール（v-for で、メールが変わったら作り直す）. */
+def openIds = computed { Router.href.v; if (paneMode.v) ReadingPane.openId.toList else Nil }
+def noneOpen = computed { paneMode.v && openIds.v.isEmpty }
+def mailClass = paneMode.mapC(p => if (p) "mail paned" else "mail")
+def splitClass = paneMode.mapC(p => if (p) "split" else "")
+def paneTip = Store.settings.mapC(x => if (x.readingPane) "閲覧ペインをやめる（メールを開くと、画面全体に表示する）" else "閲覧ペイン（一覧でメールを選ぶと、右側に中身を表示する）")
+def paneBtnClass = Store.settings.mapC(x => if (x.readingPane) "ghost tool-ic only-pc on" else "ghost tool-ic only-pc")
+
+/** 閲覧ペインを使うかを切り替えて、設定に保存する. */
+def togglePane(): Unit = {
+  val x = Store.settings.v.copy(readingPane = !Store.settings.v.readingPane)
+  if (!x.readingPane) ReadingPane.close()
+  Store.saveSettings(x)()
+}
 
 def toggle(s: State, id: String, on: Boolean): Unit = s.selected := (if (on) (s.selected.v :+ id).distinct else s.selected.v.filterNot(_ == id))
 
@@ -215,8 +280,11 @@ def isSel(s: State, id: String) = s.selected.mapC(_.contains(id))
 def who(m: MessageSummaryDto): String =
   if (isSentLike.v) "To: " + m.to.map(Fmt.addr).mkString(", ") else m.from.map(Fmt.addr).getOrElse("(差出人なし)")
 def rowClass(m: MessageSummaryDto): String = "row" + (if (m.seen) "" else " unread")
-/** キーボードのカーソルの行も示す. */
-def rowClassAt(s: State, m: MessageSummaryDto) = s.cursor.mapC(c => rowClass(m) + (if (s.list.v.lift(c).exists(_.id == m.id)) " cursor" else ""))
+/** キーボードのカーソルの行・ペインに開いている行も示す. */
+def rowClassAt(s: State, m: MessageSummaryDto) = computed {
+  val c = s.cursor.v
+  rowClass(m) + (if (s.list.v.lift(c).exists(_.id == m.id)) " cursor" else "") + (if (openIds.v.contains(m.id.toString)) " open" else "")
+}
 
 def unmounted(s: State): Unit = s.unregister.v.foreach(f => f())
 def range(s: State) = computed {
@@ -224,8 +292,8 @@ def range(s: State) = computed {
   if (t == 0) "" else s"${s.offset.v + 1}–${math.min(t, s.offset.v + s.list.v.size)} / $t"
 }
 def page(s: State, dir: Int): Unit = {
-  val n = s.offset.v + dir * Store.settings.v.pageSize
-  if (n >= 0 && n < s.total.v) { s.offset := n; load(s) }
+  val p = pageNo() + dir
+  if (p >= 1 && (p - 1) * Store.settings.v.pageSize < s.total.v) toPage(p)
 }
 def hasPrev(s: State) = s.offset.mapC(_ > 0)
 def hasNext(s: State) = computed { s.offset.v + s.list.v.size < s.total.v }
@@ -234,7 +302,7 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 </script>
 
 <template>
-  <div class="mail">
+  <div :class="mailClass">
     <div class="bar">
       <span class="selbox" v-click-outside="if (s.selMenu.v) s.selMenu := false">
         <input type="checkbox" :checked="allSelected(s)" @change="toggleAll(s)" title="このページをすべて選ぶ">
@@ -264,15 +332,23 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
         <button v-if="isFolder" class="ghost small" @click="deleteBox()">削除</button>
       </template>
       <span class="grow"></span>
+      <button :class="paneBtnClass" :title="paneTip" aria-label="閲覧ペイン" @click="togglePane()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg></button>
       <span class="muted small">{{ range(s) }}</span>
       <button class="ghost tool-ic" title="前へ" aria-label="前へ" :disabled="hasPrev(s).mapC(!_)" @click="page(s, -1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
       <button class="ghost tool-ic" title="次へ" aria-label="次へ" :disabled="hasNext(s).mapC(!_)" @click="page(s, 1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
     </div>
     <div v-if="offerWide(s)" class="wide">{{ offerText(s) }} <button class="link" @click="selectWide(s)">{{ offerButton(s) }}</button></div>
     <div v-if="s.wide.mapC(_.isDefined)" class="wide">{{ wideText(s) }} <button class="link" @click="clearSel(s)">選択を解除</button></div>
+    <div v-if="searching" class="chips">
+      <span v-for="c in chips" :key="c._1" class="chip">{{ c._1 }}<button class="ghost x" title="この条件を外して探す" @click="Search.go(c._2.render)">✕</button></span>
+      <span class="grow"></span>
+      <button class="ghost small" title="詳しい条件の欄で、条件を変える" @click.stop="Search.panel := true">条件を変える</button>
+      <button class="ghost small" title="この条件をサイドバーに保存して、いつでも同じ検索ができるようにする" @click="Search.save(currentQuery)">この検索を保存</button>
+    </div>
     <h1 class="title only-sp">{{ title }}</h1>
+    <div :class="splitClass">
     <div class="list">
-      <div v-for="m in s.list" :key="m.id" :class="rowClassAt(s, m)" @click="open(m)">
+      <div v-for="m in s.list" :key="m.id" :class="rowClassAt(s, m)" @click="open(s, m)">
         <span class="cell" @click.stop="()"><input type="checkbox" title="選ぶ（まとめて操作する）" :checked="isSel(s, m.id.toString)" @click="check(s, m.id.toString, event)"></span>
         <button :class='if (m.flagged) "ghost star on" else "ghost star"' :title='if (m.flagged) "スターを外す" else "スターを付ける（あとで見返す印）"' @click.stop="star(s, m)">{{ if (m.flagged) "★" else "☆" }}</button>
         <span class="from">{{ who(m) }}<span v-if="m.threadCount > 1" class="n">{{ m.threadCount }}</span></span>
@@ -286,11 +362,27 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
       <p v-if="isEmpty(s)" class="empty">メッセージはありません</p>
       <p v-if="s.loading" class="empty">読み込み中…</p>
     </div>
+    <div v-if="paneMode" class="pane">
+      <ThreadView v-for="id in openIds" :key="id" :messageId="id" :pane="true" />
+      <p v-if="noneOpen" class="empty">メールを選ぶと、ここに中身を表示します</p>
+    </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .row.cursor { box-shadow: inset 3px 0 0 var(--accent); background: var(--hover); }
+.row.open { --row: var(--accent-weak); }
+.chips { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; padding: .45rem .9rem; border-bottom: 1px solid var(--line); }
+.chip { display: inline-flex; align-items: center; gap: .15rem; padding: .15rem .25rem .15rem .7rem; border-radius: 999px; background: var(--accent-weak);
+  font-size: .82rem; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .x { padding: 0 .35rem; font-size: .7rem; border-radius: 50%; }
+.tool-ic.on { color: var(--accent); background: var(--accent-weak); }
+/* 閲覧ペイン: 一覧と中身を左右に並べ、それぞれをスクロールする */
+.mail.paned { height: calc(100vh - var(--header)); }
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 38%) 1fr; }
+.split .list, .pane { overflow-y: auto; min-height: 0; }
+.pane { border-left: 1px solid var(--line); }
 .mail { display: flex; flex-direction: column; }
 .bar { position: sticky; top: var(--header); z-index: 50; display: flex; align-items: center; gap: .2rem; padding: .35rem .8rem; background: var(--bg);
   border-bottom: 1px solid var(--line); min-height: 46px; }
@@ -323,13 +415,19 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 .draft { color: var(--danger); margin-right: .4rem; font-weight: 600; }
 .date { text-align: right; font-size: .8rem; white-space: nowrap; }
 .clip { text-align: center; }
+/* 一覧の幅が狭いとき（閲覧ペイン・スマホ）は、行を 2 段にする */
+.split .row { grid-template-columns: 28px 24px 1fr 60px; grid-template-rows: auto auto; height: auto; padding: .45rem .6rem .45rem .2rem; row-gap: .1rem; }
+.split .from { grid-column: 3; }
+.split .date { grid-column: 4; }
+.split .subj { grid-column: 3 / span 2; grid-row: 2; }
+.split .clip { display: none; }
+.split .cell, .split .star { grid-row: 1 / span 2; }
 @media (max-width: 720px) {
   .row { grid-template-columns: 28px 24px 1fr 60px; grid-template-rows: auto auto; height: auto; padding: .45rem .6rem .45rem .2rem; row-gap: .1rem; }
   .from { grid-column: 3; }
   .date { grid-column: 4; }
   .subj { grid-column: 3 / span 2; grid-row: 2; }
   .clip { display: none; }
-  .cell { grid-row: 1 / span 2; }
-  .star { grid-row: 1 / span 2; }
+  .cell, .star { grid-row: 1 / span 2; }
 }
 </style>

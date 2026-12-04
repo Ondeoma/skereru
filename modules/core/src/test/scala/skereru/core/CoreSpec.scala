@@ -337,6 +337,23 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(q.after, Some(java.time.LocalDate.of(2026, 1, 1)))
   }
 
+  test("検索の構文: 含まない語・相対の期間・場所・書き戻し") {
+    val q = skereru.shared.SearchQuery.parse(
+      "from:\"山田 太郎\" -広告 -\"定期 配信\" newer_than:7d in:anywhere before:2026/2/1 smaller:500k 見積"
+    )
+    assertEquals(q.from, List("山田 太郎")); assertEquals(q.exclude, List("広告", "定期 配信")); assertEquals(q.words, List("見積"))
+    assertEquals(q.before, Some("2026-02-01")); assertEquals(q.smaller, Some("500K"))
+    // 書き戻すと同じ条件に戻る
+    assertEquals(skereru.shared.SearchQuery.parse(q.render), q)
+    val m = MailQuery.from(q)
+    assertEquals(m.newerDays, Some(7)); assert(m.anywhere); assertEquals(m.inBox, None)
+    assertEquals(m.smaller, Some(500L * 1024)); assertEquals(m.before, Some(java.time.LocalDate.of(2026, 2, 1)))
+    assertEquals(MailQuery.parse("in:Sent older_than:1y").inBox, Some("Sent"))
+    assertEquals(MailQuery.parse("older_than:2w").olderDays, Some(14))
+    // 読めない値は語として扱う
+    assertEquals(MailQuery.parse("newer_than:x").words, List("newer_than:x"))
+  }
+
   test("組み立てたメッセージを解析できる（日本語の件名・添付・返信のヘッダー）") {
     val o = Outgoing(
       MailAddress(Some("山田"), "taro", "example.com"),

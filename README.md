@@ -128,8 +128,13 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `DNS_SERVERS` / `DNSBL_ZONES` | 問い合わせる DNS サーバー・DNSBL のゾーン（カンマ区切り） |
 | `DNS_CHECK_SERVERS` | 管理画面の「DNS の設定」で今の値を確かめる DNS サーバー（カンマ区切り）。既定は公開のリゾルバー（1.1.1.1・8.8.8.8）で、`system` なら OS の設定を使う |
 | `CLAMAV` / `GREYLIST` | ClamAV（`host:port`）・グレイリスト（`true`） |
+| `GREYLIST_DELAY` | グレイリストで、初めての送り手からの再送を受け付けるまでの秒数（既定 60） |
 | `RELAY_HOST` / `RELAY_PORT` / `RELAY_TLS` / `RELAY_USER` / `RELAY_PASSWORD` | 外への送信を中継するサーバー（未設定なら MX へ直接） |
 | `OUTBOUND_VERIFY_TLS` / `OUTBOUND_REQUIRE_TLS` | 外への送信で相手の証明書を確かめる・TLS を必須にする |
+| `OUTBOUND_ALLOW_PRIVATE` | `true` で、外への送信と IMAP の取り込みで内部のアドレスにもつなぐ（試験環境用。既定は断る） |
+| `QUEUE_LIFETIME_HOURS` | 送れなかったメールを再送し続ける時間（既定 120）。過ぎたら送り手に不達を知らせる |
+| `MAX_CONNECTIONS` / `MAX_CONNECTIONS_PER_IP` | SMTP・IMAP・POP3 の同時の接続の上限（全体の既定 2000・IP ごとの既定 30） |
+| `JUNK_RETENTION_DAYS` / `TRASH_RETENTION_DAYS` | 迷惑メール・ごみ箱のメールを自動で消すまでの日数（既定いずれも 30） |
 | `MTA_STS_MODE` | MTA-STS のポリシー（`testing`・`enforce`・`none`） |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | メッセージの本体を S3 互換ストレージに置く（未設定なら PostgreSQL） |
 | `NODE_ID` | ノード名（ログ・定期処理のリース） |

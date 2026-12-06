@@ -1,0 +1,19 @@
+# sweka（プレビュー・デプロイの窓口）に渡す、動かし方の記述. 書き方は sweka の docs/design.md の 2 章
+main: skereru.app.Main
+port: 8095
+health: /healthz
+static: true
+preview:
+  postgres: true
+  s3: true
+  env:
+    DEV_LOGIN: "true"
+    APP_SECRET: "${random}"
+    MAIL_HOSTNAME: "localhost"
+    SMTP_PORT: "2525"
+    SUBMISSION_PORT: "2587"
+    SMTPS_PORT: "2465"
+    IMAP_PORT: "2143"
+    IMAPS_PORT: "2993"
+    POP3_PORT: "2110"
+    POP3S_PORT: "2995"

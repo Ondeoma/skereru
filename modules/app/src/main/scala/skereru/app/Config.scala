@@ -52,14 +52,9 @@ object Config {
       dbUser <- required("DATABASE_USER")
       dbPass <- required("DATABASE_PASSWORD")
       pub <- required("PUBLIC_URL")
-      devLogin = bool("DEV_LOGIN", false)
+      devLogin <- devLogin(pub)
       _ <- List("APP_SECRET", "DATABASE_PASSWORD", "OIDC_CLIENT_SECRET", "S3_SECRET_KEY", "RELAY_PASSWORD").traverse_(
         n => notPlaceholder(n, opt(n), devLogin)
-      )
-      _ <- Either.cond(
-        !(devLogin && pub.toLowerCase.startsWith("https://")),
-        (),
-        "DEV_LOGIN は開発用です。https の PUBLIC_URL（本番）では使えません"
       )
       oidc <- (opt("OIDC_ISSUER"), opt("OIDC_CLIENT_ID"), opt("OIDC_CLIENT_SECRET")) match {
         case (Some(i), Some(c), Some(s)) =>

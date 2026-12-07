@@ -113,6 +113,8 @@ object Config {
       clients <- oauthClients
       sts = opt("MTA_STS_MODE").getOrElse("testing").toLowerCase
       _ <- Either.cond(Set("testing", "enforce", "none")(sts), (), "MTA_STS_MODE は testing・enforce・none のどれかです")
+      // 待ち受けるアドレス（BIND_HOST. 前の名前の HTTP_BIND も読む）. 開発用のログインは誰でも管理者になれるので、既定ではこの機械の中からだけ受ける
+      bind <- bindHost(devLogin, "HTTP_BIND")
     } yield {
       val base = pub.stripSuffix("/")
       val host = opt(
@@ -121,8 +123,7 @@ object Config {
       val tz = opt("TIMEZONE").getOrElse("Asia/Tokyo")
       AppConfig(
         port = int("HTTP_PORT").getOrElse(8080),
-        // 開発用のログインは誰でも管理者になれるので、既定ではこの機械の中からだけ受ける
-        httpBind = opt("HTTP_BIND").getOrElse(if devLogin then "127.0.0.1" else "0.0.0.0"),
+        httpBind = bind,
         trustedProxies = trusted,
         db = DbConfig(dbUrl, dbUser, dbPass, int("DATABASE_POOL_SIZE").getOrElse(20)),
         oidc = oidc,

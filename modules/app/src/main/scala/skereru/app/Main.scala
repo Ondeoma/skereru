@@ -25,8 +25,8 @@ import scala.concurrent.duration.*
 
 final case class AppConfig(
   port: Int,
-  /** HTTP の待ち受けアドレス。 */
-  httpBind: String,
+  /** HTTP の待ち受けアドレス（BIND_HOST・HTTP_BIND. sbirds.http.Env.bindHost）。 */
+  httpBind: Host,
   /** X-Forwarded-For を信じる接続元（ロードバランサー）。 */
   trustedProxies: List[(InetAddress, Int)],
   db: DbConfig,
@@ -67,7 +67,7 @@ object Main extends IOApp.Simple {
   def run: IO[Unit] =
     for {
       cfg <- Config.load
-      n <- migrateWithRetry(cfg)
+      n <- Database.migrateWithRetry(cfg.db, notReady = ErrorCode.DatabaseNotReady)
       _ <- Log.println(s"[skereru] database migrated ($n migration(s) applied); node ${cfg.nodeId}")
       _ <- (for {
         _ <- Telemetry.resource("skereru", version, runtime)
@@ -231,7 +231,7 @@ object Main extends IOApp.Simple {
           List("/api", "/auth", "/mcp", "/.well-known")
         )
         _ <- EmberServerBuilder.default[IO]
-          .withHost(Host.fromString(cfg.httpBind).getOrElse(ipv4"0.0.0.0"))
+          .withHost(cfg.httpBind)
           .withPort(Port.fromInt(cfg.port).getOrElse(port"8080"))
           .withShutdownTimeout(5.seconds)
           .withMaxHeaderSize(32 * 1024)
@@ -264,15 +264,6 @@ object Main extends IOApp.Simple {
    */
   private def rateLimited(routes: HttpRoutes[IO], cfg: RateLimitConfig): HttpRoutes[IO] =
     RateLimit.standard(routes, cfg, ErrorCode.TooManyRequests)()
-
-  /** DB（Patroni のプライマリ）が使えるまで待ってからマイグレーションする。複数ノード同時起動でも Flyway のロックで1回だけ適用される。 */
-  private def migrateWithRetry(cfg: AppConfig, attempt: Int = 1): IO[Int] =
-    Database.migrate(cfg.db).handleErrorWith { e =>
-      if attempt >= 60 then IO.raiseError(e)
-      else
-        Log.report(ErrorCode.DatabaseNotReady, s"${e.getMessage.take(120)}; retry $attempt/60") *>
-          IO.sleep(2.seconds) *> migrateWithRetry(cfg, attempt + 1)
-    }
 
   /** DB から定期的に読むメトリクス（skorimako のダッシュボード・アラート用）。 */
   private def gauges(xa: doobie.Transactor[IO], cfg: AppConfig): Resource[IO, Unit] = {

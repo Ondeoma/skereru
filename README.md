@@ -118,7 +118,7 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `MAIL_HOSTNAME` | メールサーバーの名前（HELO・バナー・MX・証明書の名前） |
 | `TLS_CERT` / `TLS_KEY` | TLS の証明書と秘密鍵（PEM）。更新されたら読み直す |
 | `SMTP_PORT` / `SUBMISSION_PORT` / `SMTPS_PORT` / `IMAP_PORT` / `IMAPS_PORT` / `POP3_PORT` / `POP3S_PORT` | 待ち受けるポート（既定は標準のポート。`off` で待ち受けない） |
-| `HTTP_PORT` / `HTTP_BIND` | Web の待ち受け（既定 `8080`・`0.0.0.0`。`DEV_LOGIN=true` のときは既定で `127.0.0.1`） |
+| `HTTP_PORT` / `BIND_HOST`（前の名前の `HTTP_BIND` も読む） | Web の待ち受け（既定 `8080`・`0.0.0.0`。`DEV_LOGIN=true` のときは既定で `127.0.0.1`） |
 | `MAIL_BIND` | メールの待ち受けアドレス（既定 `0.0.0.0`。`DEV_LOGIN=true` のときは既定で `127.0.0.1`） |
 | `PROXY_PROTOCOL_FROM` | PROXY プロトコルを受け付ける接続元（ロードバランサー）の CIDR。ロードバランサーの IP だけ（/32）にする |
 | `TRUSTED_PROXIES` | `X-Forwarded-For` を信じる接続元（ロードバランサー）の CIDR（既定はループバックだけ）。ログ・監査の IP と、回数の制限で数える IP を決める |

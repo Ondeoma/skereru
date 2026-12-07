@@ -1,7 +1,7 @@
 name: skereru-ha  # 開発用 docker-compose.dev.yml（プロジェクト名 skereru）と衝突しないように
 # 3ノード構成の試験環境（本番の VM 3台構成を1台の Docker 上で再現する）。
 #   etcd(1台) + Patroni/PostgreSQL+PGroonga(3台) + skereru(3台) + HAProxy（HTTP と、メールの TCP を PROXY プロトコルで振り分け） + Mailpit
-# 使い方: scripts/ha-up.sh（入口: http://localhost:8196 、SMTP :2526、IMAPS :2994、HAProxy の統計: http://localhost:8405）
+# 使い方: scripts/ha-up.sh（起動）・scripts/ha-test.sh（試験）（入口: http://localhost:8196 、SMTP :2526、IMAPS :2994、HAProxy の統計: http://localhost:8405）
 # IdP なしで試せるよう DEV_LOGIN=true にしている（本番では OIDC_* を設定し DEV_LOGIN は付けない）。
 # 誰でも管理者でログインできるので、公開するポートはこの機械の中（127.0.0.1）からだけにしている。
 x-pg: &pg
@@ -51,7 +51,9 @@ services:
       etcd --name etcd --data-dir /etcd-data
       --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://etcd:2379
       --listen-peer-urls http://0.0.0.0:2380 --initial-advertise-peer-urls http://etcd:2380
-      --initial-cluster etcd=http://etcd:2380 --enable-v2=false
+      --initial-cluster etcd=http://etcd:2380 --enable-v2=false --unsafe-no-fsync
+    # 試験用. ディスクへの書き込みが遅いと Patroni が etcd に届かずプライマリを降ろしてしまうので、メモリに置き fsync しない
+    tmpfs: [/etcd-data]
   pg1:
     <<: *pg
     hostname: pg1
@@ -81,7 +83,7 @@ services:
     depends_on: [app1, app2, app3]
   mail:
     image: axllent/mailpit:v1.27
-    ports: ["127.0.0.1:8033:8025"]
+    ports: ["127.0.0.1:8034:8025"]   # 8033 は skorimako の開発用の Mailpit が使う
 networks:
   default:
     ipam:

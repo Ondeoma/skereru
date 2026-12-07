@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""3ノード試験環境（scripts/ha-up.sh）の確認。標準ライブラリだけを使う。
+"""3ノード試験環境（scripts/ha-up.sh）のメールの確認。標準ライブラリだけを使う。scripts/ha-test.sh（ha_extra）から呼ぶ。
 
   python3 scripts/ha-test.py            # HAProxy 経由で、Web・SMTP（MX・submission）・IMAP・POP3 を一通り確かめる
   python3 scripts/ha-test.py --failover # 上に加えて、アプリのノードと PostgreSQL のプライマリを止めても使えるか確かめる

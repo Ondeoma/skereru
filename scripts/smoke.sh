@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 開発サーバー（scripts/dev-restart.sh）の API を一通り確かめる。DEV_LOGIN=true が必要
 set -euo pipefail
-B=${BASE:-http://localhost:8095}
+B=${1:-${BASE:-http://localhost:8095}}
 J=$(mktemp -d)
 trap 'rm -rf "$J"' EXIT
 H=(-H 'Content-Type: application/json' -H 'X-Skereru: 1')

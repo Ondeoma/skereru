@@ -21,6 +21,7 @@ final class SmtpSession(conn: Conn,
   private var helo: Option[String] = None
   private var user: Option[User] = None
   private var mailFrom: Option[String] = None
+  private var spfPass: Option[Boolean] = None // グレイリストの鍵に使う（1 回の MAIL ごとに 1 回だけ調べる）
   private val rcpts = scala.collection.mutable.ListBuffer.empty[String]
   private var errors = 0
   private var badRcpts = 0
@@ -72,7 +73,7 @@ final class SmtpSession(conn: Conn,
       }
   }
 
-  private def reset(): Unit = { mailFrom = None; rcpts.clear() }
+  private def reset(): Unit = { mailFrom = None; spfPass = None; rcpts.clear() }
 
   private def hello(verb: String, name: String): Unit =
     if name.isEmpty then err("501 5.5.4 Syntax: EHLO hostname")
@@ -222,8 +223,19 @@ final class SmtpSession(conn: Conn,
                     }
                     reply("550 5.1.1 Recipient address rejected: User unknown")
                   case Some(_) =>
-                    if cfg.greylist && !greylisted(addr) then reply("451 4.7.1 Greylisted, please try again later")
-                    else { rcpts += addr; reply("250 2.1.5 OK") }
+                    if cfg.greylist && !greylisted(addr) then {
+                      b.run(queue.log(
+                        "in",
+                        "greylisted",
+                        Some(conn.clientIp.getHostAddress),
+                        mailFrom.getOrElse(""),
+                        List(addr),
+                        0,
+                        None,
+                        "初めての組み合わせなので一時拒否した"
+                      ).handleError(_ => ()))
+                      reply("451 4.7.1 Greylisted, please try again later")
+                    } else { rcpts += addr; reply("250 2.1.5 OK") }
                 }
             else {
               rcpts += addr
@@ -232,13 +244,29 @@ final class SmtpSession(conn: Conn,
           }
       }
 
-  /** グレイリスト（送信元の /24・差出人・宛先の組）。通ってよければ true。 */
+  /**
+   * グレイリスト。通ってよければ true。
+   * 差出人のドメインの SPF が pass なら（ドメインの組織ドメイン・宛先）の組で覚える。大手のメールサービスは再送のたびに
+   * 送信元の IP の範囲が変わり、配信サービスは差出人のローカル部をメールごとに変えるので、IP や差出人そのものを鍵にすると
+   * いつまでも通らないため。SPF が pass でなければ（送信元の /24・差出人・宛先）の組で覚える。
+   */
   private def greylisted(rcpt: String): Boolean = {
-    val ip = conn.clientIp match {
-      case a: java.net.Inet4Address => a.getAddress.take(3).map(_ & 0xff).mkString(".")
-      case a => a.getAddress.take(8).map(x => f"${x & 0xff}%02x").mkString
+    val from = mailFrom.getOrElse("").toLowerCase
+    val pass = spfPass.getOrElse {
+      val r = from.nonEmpty &&
+        b.run(delivery.spfPasses(conn.clientIp, from, helo.getOrElse("")).handleError(_ => false))
+      spfPass = Some(r); r
     }
-    b.run(queue.greylist(s"$ip|${mailFrom.getOrElse("").toLowerCase}|$rcpt", cfg.greylistDelaySecs))
+    val key =
+      if pass then s"spf:${OrgDomain.of(Address.domainOf(from))}|$rcpt"
+      else {
+        val ip = conn.clientIp match {
+          case a: java.net.Inet4Address => a.getAddress.take(3).map(_ & 0xff).mkString(".")
+          case a => a.getAddress.take(8).map(x => f"${x & 0xff}%02x").mkString
+        }
+        s"$ip|$from|$rcpt"
+      }
+    b.run(queue.greylist(key, cfg.greylistDelaySecs))
   }
 
   private def data(): Unit =

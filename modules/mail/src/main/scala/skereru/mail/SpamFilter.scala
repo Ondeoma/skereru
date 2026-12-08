@@ -19,6 +19,10 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
   private val dmarc = new Dmarc(dns)
   private val clam = cfg.clamav.map((h, p) => new ClamAv(h, p))
 
+  /** 差出人のドメインの SPF が pass か（グレイリストの鍵に使う）。 */
+  def spfPasses(ip: InetAddress, mailFrom: String, helo: String): IO[Boolean] =
+    IO.blocking(spf.check(ip, mailFrom, helo) == SpfResult.Pass)
+
   final case class Result(verdict: SpamVerdict, auth: AuthResultDto, header: String, json: Json)
 
   def check(raw: Array[Byte],

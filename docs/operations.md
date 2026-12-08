@@ -77,6 +77,8 @@
 - `SPAM_JUNK_SCORE`・`SPAM_REJECT_SCORE` で振り分け・拒否の点を変える。判定の内訳は、メッセージの「詳細」と `X-Spam-Status` ヘッダーで見られる。
 - DNSBL（`DNSBL_ZONES`）は利用条件を確認してから使う（多くは商用・大量の利用が有料。公開の DNS リゾルバー経由では答えないものがある）。
   `DNS_SERVERS` に自前のリゾルバー（unbound など）を指定するとよい。
+- グレイリスト（`GREYLIST=true`）で一時拒否したメールは、送受信の記録（`mail_log`）に `greylisted` として残る。
+  同じ差出人・宛先の `delivered`・`junk` が後に続けば、再送されて受け取れている。
 - ClamAV（`CLAMAV=host:port`）を使うと、ウイルスを含むメールを受信の時点で拒否する。
 - URIBL（`URIBL_ZONES`）は、本文のリンク先・差出人・返信先のドメインの評判を調べる。DNSBL と同じく利用条件を確認し、自前のリゾルバーから問い合わせる。
 - 取引先や銀行を装うメールが多いときは、そのドメインを `PROTECTED_DOMAINS` に足す（よく似たドメインからのメールに点が付く）。

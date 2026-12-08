@@ -176,6 +176,10 @@ final class Delivery(mail: MailStore,
     } yield out
   }
 
+  /** 差出人のドメインの SPF が pass か（グレイリストの鍵に使う）。 */
+  def spfPasses(ip: java.net.InetAddress, mailFrom: String, helo: String): IO[Boolean] =
+    spam.spfPasses(ip, mailFrom, helo)
+
   // 判定に使うローカルのドメインの一覧（毎回 DB を引かないよう同期的に持つ）
   @volatile private var localDomains: Set[String] = Set.empty
   def refreshDomains: IO[Unit] = domains.domains.map(ds => localDomains = ds.filter(_.enabled).map(_.name).toSet)

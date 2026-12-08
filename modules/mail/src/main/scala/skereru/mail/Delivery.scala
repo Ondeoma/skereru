@@ -93,7 +93,18 @@ final class Delivery(mail: MailStore,
     for {
       targets <- env.rcpts.traverse(r => resolve(r).map(r -> _))
       userIds = targets.flatMap(_._2.toList.flatMap(_.users)).distinct
-      res <- spam.check(raw0, root0, env.ip, env.helo, env.mailFrom, userIds.headOption, d => isLocal(d))
+      // よく似たドメインの判定で守るドメイン: このサーバーのドメインと、宛先の人が送ったことのある相手のドメイン
+      trusted <- users.trustedContactDomains(userIds.take(20)).handleError(_ => Set.empty)
+      res <- spam.check(
+        raw0,
+        root0,
+        env.ip,
+        env.helo,
+        env.mailFrom,
+        userIds.headOption,
+        d => isLocal(d),
+        localDomains ++ trusted
+      )
       // 送信元の認証（SPF・DKIM・DMARC）の結果の内訳
       _ <- Metrics.count(
         "skereru.mail.auth",
@@ -456,7 +467,8 @@ final class Delivery(mail: MailStore,
                 user.id,
                 (root.header("To").toList ++ root.header("Cc").toList).flatMap(Address.parseList).map(a =>
                   a.address -> a.nameDecoded
-                )
+                ),
+                sent = true
               )
               _ <- queue.log("submit", "sent", ip, envFrom, rcpts, signed.length, None, via)
             } yield Right((delivered, queued))

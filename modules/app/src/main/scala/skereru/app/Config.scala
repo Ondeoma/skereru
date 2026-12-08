@@ -163,6 +163,8 @@ object Config {
             case xs => xs
           },
           dnsblZones = list("DNSBL_ZONES"),
+          uriblZones = list("URIBL_ZONES"),
+          protectedDomains = list("PROTECTED_DOMAINS").map(_.toLowerCase).toSet,
           greylist = bool("GREYLIST", false),
           greylistDelaySecs = int("GREYLIST_DELAY").getOrElse(60),
           clamav = clamav,

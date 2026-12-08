@@ -200,6 +200,10 @@ object Html {
 
   def fromText(s: String): String = escape(s).replace("\r\n", "\n").replace("\n", "<br>")
 
+  /** リンク（a の文字と href）の一覧. */
+  def links(html: String): List[(String, String)] =
+    Jsoup.parse(html).select("a[href]").asScala.take(500).map(a => (a.text(), a.attr("href").trim)).toList
+
   /** 画像（img の src）の一覧. */
   def imageSources(html: String): List[String] =
     Jsoup.parseBodyFragment(html).select("img[src]").asScala.map(_.attr("src")).toList

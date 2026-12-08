@@ -169,6 +169,18 @@ def fit(e: dom.Event): Unit = {
 def avatar(m: MessageDetailDto): String = s"background: hsl(${Fmt.hue(m.summary.from.map(_.address).getOrElse(""))} 55% 45%)"
 def initial(m: MessageDetailDto): String = Fmt.initials(m.summary.from.map(Fmt.addr).getOrElse("?"))
 def toLine(m: MessageDetailDto): String = "宛先: " + (m.summary.to ++ m.cc).map(Fmt.addr).mkString(", ")
+// フィッシングの疑い（迷惑メールの判定で当たった規則から。判定の内訳は「詳細」に出る）
+val PhishRules = List(
+  "FROM_LOOKALIKE_DOMAIN" -> "差出人のドメインが、取引先や自分たちのドメインによく似ています",
+  "REPLYTO_LOOKALIKE_DOMAIN" -> "返信先のドメインが、取引先や自分たちのドメインによく似ています",
+  "URI_LOOKALIKE_DOMAIN" -> "リンク先のドメインが、取引先や自分たちのドメインによく似ています",
+  "LINK_TEXT_MISMATCH" -> "リンクに表示されているドメインと、実際の行き先のドメインが違います",
+  "URIBL" -> "リンク先などのドメインが、フィッシングや迷惑メールの一覧に載っています"
+)
+def phishWarns(m: MessageDetailDto): List[String] = {
+  val rules = m.spamReport.toList.flatMap(_.split(' ').toList).map(_.takeWhile(_ != '='))
+  PhishRules.filter((r, _) => rules.contains(r)).map(_._2)
+}
 def authWarn(m: MessageDetailDto): Boolean = m.auth.exists(a => a.dmarc.startsWith("fail") || (a.spf.startsWith("fail") && !a.dkim.startsWith("pass")))
 def partUrl(m: MessageDetailDto, a: AttachmentDto): String = s"/api/messages/${m.summary.id}/parts/${a.part}?download=1"
 def files(m: MessageDetailDto): List[AttachmentDto] = m.attachments.filterNot(_.inline)
@@ -256,6 +268,10 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
           <div><a :href='"/api/messages/" + m.summary.id + "/raw"'>元のメッセージをダウンロード（.eml）</a></div>
         </div>
         <div v-if="authWarn(m)" class="warn">⚠️ このメールは差出人のドメインの認証（SPF・DKIM・DMARC）に失敗しています。なりすましの可能性があります。リンクや添付ファイルに注意してください。</div>
+        <div v-if="phishWarns(m).nonEmpty" class="warn">⚠️ フィッシングの可能性があります。リンクを開いたり、パスワードや支払いの情報を入力したりしないでください。
+          <template v-for="w in phishWarns(m)"><div class="small">・{{ w }}</div></template>
+        </div>
+        <div v-if="m.firstContact && !isJunk(m)" class="notice small">ℹ️ 初めてメールが届いた相手です（送ったこともありません）。心当たりがなければ、リンクや添付ファイルに注意してください。</div>
         <div v-if="isJunk(m)" class="warn">🚫 迷惑メールと判定されています。リンクを開いたり、返信したりしないでください。</div>
         <div v-if="needImages(s, m)" class="images">
           外部の画像は表示していません（送信者に開封が知られるのを防ぐため）。<button class="small" @click="showImages(s, m)">画像を表示</button>
@@ -334,6 +350,7 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
 .star.on { color: #f4b400; }
 .details { margin: 0 0 .6rem 3.6rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 8px; background: var(--side); line-height: 1.7; word-break: break-all; }
 .warn { margin: 0 .4rem .6rem 3.6rem; padding: .55rem .8rem; border-radius: 8px; background: color-mix(in srgb, var(--danger) 12%, transparent); font-size: .86rem; }
+.notice { margin: 0 .4rem .6rem 3.6rem; padding: .45rem .8rem; border-radius: 8px; background: var(--accent-weak); }
 .images { margin: 0 .4rem .6rem 3.6rem; padding: .45rem .8rem; border-radius: 8px; background: var(--side); font-size: .84rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .body { margin: 0 .4rem 0 3.6rem; }
 .html { width: 100%; border: none; min-height: 60px; background: #fff; border-radius: 6px; }
@@ -353,6 +370,6 @@ a.save:hover { color: var(--accent); text-decoration: none; }
 @media (max-width: 720px) {
   .subject { margin: .8rem; }
   .msg { margin: 0; }
-  .body, .files, .actions, .details, .warn, .images { margin-left: .4rem; }
+  .body, .files, .actions, .details, .warn, .notice, .images { margin-left: .4rem; }
 }
 </style>

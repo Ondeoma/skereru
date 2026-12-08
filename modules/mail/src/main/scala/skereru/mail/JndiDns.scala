@@ -94,6 +94,17 @@ final class JndiDns(servers: List[String], timeoutMs: Int = 3000, ttlSeconds: In
       }
     case _ => Nil
   }
+
+  /**
+   * URIBL（ドメインの評判の一覧。Spamhaus DBL・SURBL・URIBL など）に載っているドメインとゾーンの組。
+   * 127.0.0.1（問い合わせの拒否）と 127.255.255.x（エラー）は載っているとみなさない。
+   */
+  def uribl(domain: String, zones: List[String]): List[(String, String)] =
+    zones.filter { z =>
+      query(s"$domain.$z", "A").toOption.exists(_.exists(r =>
+        r.startsWith("127.") && r != "127.0.0.1" && !r.startsWith("127.255.255.")
+      ))
+    }.map(domain -> _)
 }
 
 object JndiDns {

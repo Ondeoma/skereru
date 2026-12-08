@@ -304,13 +304,31 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- 宛先の候補
 
-  def touchContacts(userId: UUID, addrs: List[(String, Option[String])]): IO[Unit] = tx(
-    addrs.distinctBy(_._1.toLowerCase).take(50).traverse_ {
-      (a, n) =>
-        sql"""insert into contact (user_id, address, name) values ($userId, ${a.toLowerCase}, $n)
-            on conflict (user_id, address) do update set uses = contact.uses + 1, last_used = now(), name = coalesce(excluded.name, contact.name)""".update.run
-    }
-  )
+  /** 宛先の候補を覚える。sent は自分から送った相手（受信で覚えた相手と分ける）。 */
+  def touchContacts(userId: UUID, addrs: List[(String, Option[String])], sent: Boolean = false): IO[Unit] = {
+    val n = if sent then 1 else 0
+    tx(
+      addrs.distinctBy(_._1.toLowerCase).take(50).traverse_ {
+        (a, name) =>
+          sql"""insert into contact (user_id, address, name, sent) values ($userId, ${a.toLowerCase}, $name, $n)
+            on conflict (user_id, address) do update set uses = contact.uses + 1, last_used = now(),
+              name = coalesce(excluded.name, contact.name), sent = contact.sent + excluded.sent""".update.run
+      }
+    )
+  }
+
+  /** 送ったことのある相手・保存した相手のドメイン（よく似たドメインの判定で守るドメイン）。 */
+  def trustedContactDomains(userIds: List[UUID]): IO[Set[String]] =
+    if userIds.isEmpty then IO.pure(Set.empty)
+    else
+      tx(sql"""select distinct lower(split_part(address, '@', 2)) from contact
+                where user_id = any(${userIds.toArray}) and (sent > 0 or saved) limit 5000""".query[String].to[List])
+        .map(_.filter(_.contains('.')).toSet)
+
+  /** 差出人が、送ったことも保存したこともなく、届いたのも初めての相手か（初めての差出人の注意の表示に使う）。 */
+  def isFirstContact(userId: UUID, address: String): IO[Boolean] =
+    tx(sql"""select sent > 0 or saved or uses > 1 from contact where user_id = $userId and address = ${address.toLowerCase}"""
+      .query[Boolean].option).map(!_.getOrElse(false))
 
   def contacts(userId: UUID, q: String, limit: Int): IO[List[ContactDto]] = tx {
     val p = s"%${Like.escape(q.trim.toLowerCase)}%"

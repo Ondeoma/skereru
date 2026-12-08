@@ -321,7 +321,8 @@ final case class MessageDetailDto(summary: MessageSummaryDto,
                                   auth: Option[AuthResultDto],
                                   listUnsubscribe: Option[String],
                                   mailboxName: String,
-                                  hasInvite: Boolean = false) derives Encoder.AsObject, Decoder
+                                  hasInvite: Boolean = false,
+                                  firstContact: Boolean = false) derives Encoder.AsObject, Decoder
 
 final case class ThreadDto(threadId: UUID, subject: String, messages: List[MessageDetailDto]) derives Encoder.AsObject,
     Decoder

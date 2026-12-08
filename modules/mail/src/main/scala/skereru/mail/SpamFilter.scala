@@ -27,7 +27,8 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
             helo: String,
             mailFrom: String,
             bayesUser: Option[UUID],
-            isLocalDomain: String => Boolean): IO[Result] = {
+            isLocalDomain: String => Boolean,
+            protectedDomains: Set[String] = Set.empty): IO[Result] = {
     val fromDomain = root.header("From").flatMap(Address.parseOne).map(_.domain).getOrElse("")
     val mfDomain = if mailFrom.isEmpty then helo else Address.domainOf(mailFrom)
     // 互いに関係しない問い合わせは並列にする（DMARC だけは SPF・DKIM の結果を使う）
@@ -43,8 +44,14 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
     val virusIO = IO.blocking(clam.flatMap(c =>
       scala.util.Try(c.scan(raw)).fold(e => { log(s"[spam] clamd: $e"); None }, identity)
     ))
-    (authIO, rdnsIO, blIO, virusIO).parTupled.flatMap {
-      case ((spfRes, dkimRes, dmarcRes), rdns, bl, virus) => {
+    val uriblIO =
+      if cfg.uriblZones.isEmpty then IO.pure(Nil)
+      else
+        SpamRules.uriblCandidates(raw, root).filterNot(isLocalDomain).parTraverse(d =>
+          IO.blocking(dns.uribl(d, cfg.uriblZones))
+        ).map(_.flatten)
+    (authIO, rdnsIO, blIO, virusIO, uriblIO).parTupled.flatMap {
+      case ((spfRes, dkimRes, dmarcRes), rdns, bl, virus, uribl) => {
         val toks = Bayes.tokens(raw, root)
         bayesUser.traverse(u => queue.bayesCounts(u, toks)).map(_.flatMap((c, s, h) =>
           skereru.core.Bayes.classify(c, s, h)
@@ -66,7 +73,9 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
               claimsLocalDomain =
                 SpamRules.fromAddresses(root).exists(a => a.domain.nonEmpty && isLocalDomain(a.domain)),
               virus = virus,
-              now = Instant.now()
+              now = Instant.now(),
+              uriblHits = uribl,
+              protectedDomains = protectedDomains ++ cfg.protectedDomains
             )
             val v = SpamRules.evaluate(in, cfg.thresholds)
             val dkimStr = dkimRes.find(_.pass).map(r => s"pass (d=${r.domain})").orElse(dkimRes.headOption.map(r =>

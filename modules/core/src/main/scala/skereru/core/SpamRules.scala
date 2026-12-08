@@ -41,6 +41,19 @@ object SpamRules {
   private val MacroExt = Set("docm", "xlsm", "pptm", "dotm", "xltm", "potm", "ppam", "xlam", "sldm")
   private val ArchiveExt = Set("zip", "rar", "7z", "gz", "tgz", "cab", "ace", "arj", "lzh")
 
+  /** 判定に使う本文（テキストの部分の先頭 3 つ。HTML はそのまま）。 */
+  def bodyText(msg: Array[Byte], root: MimePart): String =
+    root.leaves().map(_._2).filter(p => p.mainType == "text").take(3).map(p => Mime.text(msg, p))
+      .mkString("\n").take(200_000)
+
+  /** URIBL に問い合わせるドメイン（リンク先・差出人・返信先の組織ドメイン）。 */
+  def uriblCandidates(msg: Array[Byte], root: MimePart): List[String] = {
+    val heads = (fromAddresses(root) ++ root.header("Reply-To").toList.flatMap(Address.parseList)).map(a =>
+      OrgDomain.of(a.domain)
+    )
+    (heads ++ Urls.orgDomains(Urls.find(bodyText(msg, root)))).filter(_.contains('.')).distinct.take(20)
+  }
+
   /** From のすべてのアドレス（From ヘッダーが複数あれば、そのすべて）。 */
   def fromAddresses(root: MimePart): List[MailAddress] = root.headerAll("From").flatMap(Address.parseList)
 
@@ -151,8 +164,7 @@ object SpamRules {
     then
       hit("ARCHIVE_UNSIGNED", 0.7, "未署名のメールに圧縮ファイル")
 
-    val bodyText =
-      leaves.filter(p => p.mainType == "text").take(3).map(p => Mime.text(in.msg, p)).mkString("\n").take(200_000)
+    val bodyText = SpamRules.bodyText(in.msg, root)
     val urls = Urls.find(bodyText)
     if urls.exists(u => """https?://\d+\.\d+\.\d+\.\d+""".r.findPrefixOf(u).isDefined) then
       hit("URI_NUMERIC_IP", 1.5, "IP アドレスの URL がある")
@@ -160,6 +172,38 @@ object SpamRules {
       hit("URI_SHORTENER", 0.8, "短縮 URL がある")
     if bodyText.toLowerCase.contains("unsubscribe") || bodyText.contains("配信停止") then
       if root.header("List-Unsubscribe").isEmpty then hit("UNSUB_NO_HEADER", 0.5, "配信停止の案内があるが List-Unsubscribe がない")
+
+    // フィッシング: リンク先などのドメインの評判・よく似たドメイン・見た目と行き先が違うリンク
+    in.uriblHits.groupBy(_._2).toList.sortBy(_._1).foreach { (zone, hs) =>
+      hit("URIBL", 4.0, s"リンク先などのドメインが URIBL に載っている: ${hs.map(_._1).distinct.mkString(", ")}（$zone）")
+    }
+    def lookalike(d: String) = Lookalike.find(d, in.protectedDomains)
+    def describe(m: LookalikeMatch) = s"${m.domain} が ${m.target} に似ている（${m.kind.label}）"
+    froms.iterator.flatMap(a => lookalike(a.domain)).nextOption().foreach { m =>
+      m.kind match {
+        case LookalikeKind.OtherSuffix => hit("FROM_LOOKALIKE_DOMAIN", 3.0, s"差出人のドメインが、${describe(m)}")
+        case LookalikeKind.Typo => hit("FROM_LOOKALIKE_DOMAIN", 4.0, s"差出人のドメインが、${describe(m)}")
+        case LookalikeKind.Homoglyph => hit("FROM_LOOKALIKE_DOMAIN", 6.0, s"差出人のドメインが、${describe(m)}")
+      }
+    }
+    root.header("Reply-To").toList.flatMap(Address.parseList).iterator.flatMap(a => lookalike(a.domain)).nextOption()
+      .foreach(m => hit("REPLYTO_LOOKALIKE_DOMAIN", 4.0, s"返信先のドメインが、${describe(m)}"))
+    Urls.orgDomains(urls).iterator.flatMap(lookalike).nextOption()
+      .foreach(m => hit("URI_LOOKALIKE_DOMAIN", 3.0, s"リンク先のドメインが、${describe(m)}"))
+    // 文字は「https://銀行.jp」なのに、行き先は別のドメイン。差出人が自分のドメインを表示して、
+    // 配信サービスの計測用の URL を経由させるもの（From と揃った DKIM がある）は除く
+    val fromAligned = (d: String) => in.dkim.exists(r => r.pass && OrgDomain.of(r.domain) == OrgDomain.of(d))
+    val mismatched = leaves.filter(_.mimeType == "text/html").take(3).flatMap(p => Html.links(Mime.text(in.msg, p)))
+      .flatMap { (text, href) =>
+        for {
+          shown <- Urls.hostInText(text)
+          actual <- if href.startsWith("http") then Urls.host(href) else None
+          if OrgDomain.of(shown) != OrgDomain.of(actual)
+          if !(OrgDomain.of(shown) == OrgDomain.of(fromDomain) && fromAligned(fromDomain))
+        } yield s"$shown → $actual"
+      }.distinct
+    if mismatched.nonEmpty then
+      hit("LINK_TEXT_MISMATCH", 2.0, s"リンクの文字と行き先のドメインが違う: ${mismatched.take(3).mkString(", ")}")
 
     // ベイズ
     in.bayes.foreach { p =>

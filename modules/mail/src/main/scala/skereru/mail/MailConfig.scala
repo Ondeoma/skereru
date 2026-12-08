@@ -31,6 +31,8 @@ final case class MailConfig(
    */
   dnsCheckServers: List[String] = MailConfig.PublicResolvers,
   dnsblZones: List[String] = Nil,
+  uriblZones: List[String] = Nil,
+  protectedDomains: Set[String] = Set.empty,
   greylist: Boolean = false,
   greylistDelaySecs: Int = 60,
   clamav: Option[(String, Int)] = None,

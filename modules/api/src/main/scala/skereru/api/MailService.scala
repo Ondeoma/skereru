@@ -124,8 +124,9 @@ final class MailService(mail: MailStore,
     IO.both(load(userId, id), users.settings(userId)).flatMap {
       case (Left(f), _) => IO.pure(Left(f))
       case (Right((m, raw)), settings) =>
-        mail.mailbox(m.mailboxId).map { box =>
-          val root = Mime.parse(raw)
+        val root = Mime.parse(raw)
+        val from = root.header("From").flatMap(Address.parseOne)
+        (mail.mailbox(m.mailboxId), firstContact(userId, from)).parTupled.map { (box, first) =>
           val leaves = root.leaves()
           val h = sanitized(m, raw, leaves, settings.alwaysShowImages)
           val htmlRaw = leaves.find((_, p) => p.mimeType == "text/html" && !p.isAttachment).map((_, p) =>
@@ -170,10 +171,22 @@ final class MailService(mail: MailStore,
             hasInvite = root.leaves().exists((_, p) =>
               p.mimeType == "text/calendar" || p.mimeType == "application/ics" ||
                 p.filename.exists(_.toLowerCase.endsWith(".ics"))
-            )
+            ),
+            // 送信済み・下書きの控えでは出さない
+            firstContact = first &&
+              !box.exists(_.specialUse.exists(u => u == SpecialUse.Sent || u == SpecialUse.Drafts))
           ))
         }
     }
+
+  /** 差出人が、送ったことも保存したこともなく、届いたのも初めての外の相手か（画面に注意を出す）。 */
+  private def firstContact(userId: UUID, from: Option[MailAddress]): IO[Boolean] = from match {
+    case Some(a) if a.address.nonEmpty =>
+      domains.isLocalDomain(a.domain.toLowerCase).flatMap(local =>
+        if local then IO.pure(false) else users.isFirstContact(userId, a.address)
+      ).handleError(_ => false)
+    case _ => IO.pure(false)
+  }
 
   /** スレッド（開いたメッセージの会話）。markRead なら未読を既読にする。 */
   def thread(userId: UUID, id: UUID, markRead: Boolean): Res[ThreadDto] =

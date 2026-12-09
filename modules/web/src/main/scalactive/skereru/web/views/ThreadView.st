@@ -148,6 +148,12 @@ def reply(m: MessageDetailDto, mode: String): Unit =
       if (mode == "forward") None else Some(m.summary.id), if (mode == "forward") Some(m.summary.id) else None, None))
   }
 
+// テキストのメールの URL をリンクにする（Linkify で文字とリンクに分ける）. 迷惑メールは、誤って開かないようリンクにしない
+def segments(m: MessageDetailDto): List[Linkify.Segment] =
+  if (isJunk(m)) List(Linkify.Segment.Text(m.text)) else Linkify.segments(m.text)
+def isLink(g: Linkify.Segment): Boolean = g match { case _: Linkify.Segment.Link => true; case _ => false }
+def href(g: Linkify.Segment): String = g match { case Linkify.Segment.Link(_, h) => h; case _ => "" }
+def segText(g: Linkify.Segment): String = g match { case Linkify.Segment.Link(t, _) => t; case Linkify.Segment.Text(t) => t }
 def escape(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 def htmlUrl(s: State, m: MessageDetailDto) = s.images.mapC(l => s"/api/messages/${m.summary.id}/html" + (if (l.contains(m.summary.id)) "?images=1" else ""))
@@ -294,7 +300,7 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
         </div>
         <div class="body">
           <iframe v-if="m.html.isDefined" class="html" :src="htmlUrl(s, m)" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" @load="fit(event)"></iframe>
-          <pre v-else class="text">{{ m.text }}</pre>
+          <pre v-else class="text"><template v-for="g in segments(m)"><a v-if="isLink(g)" :href="href(g)" target="_blank" rel="noopener noreferrer">{{ segText(g) }}</a><span v-else>{{ segText(g) }}</span></template></pre>
         </div>
         <div v-if="files(m).nonEmpty" class="files">
           <span v-for="a in files(m)" class="file">
@@ -355,6 +361,7 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
 .body { margin: 0 .4rem 0 3.6rem; }
 .html { width: 100%; border: none; min-height: 60px; background: #fff; border-radius: 6px; }
 .text { white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: .92rem; margin: 0; line-height: 1.65; }
+.text a { color: var(--accent, #2563eb); text-decoration: underline; word-break: break-all; }
 .files { display: flex; flex-wrap: wrap; gap: .6rem; margin: .9rem .4rem 0 3.6rem; }
 .file { display: flex; align-items: center; gap: .4rem; border: 1px solid var(--line); border-radius: 8px; padding: .45rem .7rem; color: var(--fg); max-width: 260px; }
 .file:hover { background: var(--hover); text-decoration: none; }

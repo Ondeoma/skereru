@@ -120,9 +120,7 @@ final class MailRoutes(svc: MailService,
     authed(req)(s => okJson(svc.detail(s.user.id, id)))
 
   private def getMessageThread(req: Request[IO], id: UUID): IO[Response[IO]] =
-    authed(req)(s =>
-      okJson(svc.thread(s.user.id, id, markRead = param(req, "markRead").contains("true") && s.can(ApiScope.Write)))
-    )
+    authed(req)(s => okJson(svc.thread(s.user.id, id)))
 
   private def getMessageHtml(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req)(s =>

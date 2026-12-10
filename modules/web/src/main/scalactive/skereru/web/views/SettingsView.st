@@ -301,7 +301,7 @@ def cancelImport(s: State, j: ImportJobDto): Unit =
     Api.post[UpdatedDto](s"/api/imports/${j.id}/cancel").foreach(_ => loadImports(s))
   }
 
-/** 前の版で、日本語の Gmail のラベルがつながってできたフォルダ（「アーカイブ済み,重要,…」）を整理する. */
+/** 日本語の Gmail のラベルがつながった名前のフォルダ（「アーカイブ済み,重要,…」）を整理する. */
 def tidyGmail(): Unit =
   Dialog.confirm("「アーカイブ済み,重要,開封済み」のように、Gmail のラベルがつながってできたフォルダを整理しますか？（メールはラベルのフォルダ・受信トレイ・アーカイブなどに移し、空になったフォルダを消します）", "整理する", danger = false) {
     Toasts.report(Api.post[TidyGmailDto]("/api/imports/tidy-gmail")) { r =>

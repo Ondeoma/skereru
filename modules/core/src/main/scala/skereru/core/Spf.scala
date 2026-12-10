@@ -126,7 +126,9 @@ final class Spf(dns: Dns) {
       case "ip4" | "ip6" =>
         val (a, c4, c6) = splitCidr(arg)
         val bits = if name == "ip4" then c4 else c4.orElse(c6)
-        scala.util.Try(InetAddress.getByName(a)).toOption.exists(net => inCidr(ctx.ip, net, bits, bits))
+        // 数字の IP だけを受け付ける（ホスト名を書かれても、数えない名前解決をしない）
+        val literal = if name == "ip4" then Spf.Ip4Literal.matches(a) else a.contains(':') && Spf.Ip6Literal.matches(a)
+        literal && scala.util.Try(InetAddress.getByName(a)).toOption.exists(net => inCidr(ctx.ip, net, bits, bits))
       case "exists" =>
         countLookup(ctx)
         dns.addresses(expand(arg, ctx, domain)) match {
@@ -194,6 +196,8 @@ final class Spf(dns: Dns) {
             case _ => throw Abort(SpfResult.PermError)
           }
           val ds = if delims.isEmpty then "." else delims
+          // 区切りに使える文字は RFC 7208 7.1 のものだけ（ほかの文字を正規表現に入れない）
+          if !ds.forall(Spf.Delimiters.contains) then throw Abort(SpfResult.PermError)
           val parts0 = value.split(ds.map(c => "\\" + c).mkString("[", "", "]")).toList
           val parts1 = if reverse then parts0.reverse else parts0
           val parts2 = digits.fold(parts1)(n => parts1.takeRight(math.max(1, n)))
@@ -203,4 +207,10 @@ final class Spf(dns: Dns) {
       }
     out.toString.toLowerCase
   }
+}
+
+object Spf {
+  private val Delimiters = ".-+,/_="
+  private val Ip4Literal = """[0-9]{1,3}(\.[0-9]{1,3}){3}""".r
+  private val Ip6Literal = """[0-9A-Fa-f:.]+""".r
 }

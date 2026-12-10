@@ -47,7 +47,15 @@ object Api extends sbirds.web.ApiBase {
       "offset" -> Some(offset.toString),
       "limit" -> Some(limit.toString)
     ))
-  def thread(id: UUID): Future[ThreadDto] = get[ThreadDto](s"/api/messages/$id/thread?markRead=true")
+
+  /** スレッドを開き、未読だったものを既読にする（既読にするのは POST の更新で。GET では状態を変えない）. */
+  def thread(id: UUID): Future[ThreadDto] =
+    get[ThreadDto](s"/api/messages/$id/thread").flatMap { t =>
+      val unread = t.messages.filterNot(_.summary.seen).map(_.summary.id)
+      val read = t.copy(messages = t.messages.map(m => m.copy(summary = m.summary.copy(seen = true))))
+      if (unread.isEmpty) Future.successful(t)
+      else update(UpdateMessagesReq.of(unread).copy(seen = Some(true))).map(_ => read).recover { case _ => t }
+    }
 
   /** 一覧と同じ条件のメッセージの ID（ページをまたいで選ぶ）. */
   def messageIds(box: Option[UUID], q: String): Future[MessageIdsDto] =

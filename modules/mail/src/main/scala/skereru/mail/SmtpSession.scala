@@ -126,12 +126,7 @@ final class SmtpSession(conn: Conn,
       val creds: Option[(String, String)] = parts.headOption.map(_.toUpperCase) match {
         case Some("PLAIN") =>
           val resp = parts.lift(1).orElse(ask(""))
-          resp.flatMap(b64).flatMap { s =>
-            s.split('\u0000') match {
-              case Array(_, u, p) => Some((u, p))
-              case _ => None
-            }
-          }
+          resp.flatMap(MailAuth.plain)
         case Some("LOGIN") =>
           for {
             u <- parts.lift(1).orElse(ask(Base64.getEncoder.encodeToString("Username:".getBytes))).flatMap(b64)
@@ -293,14 +288,14 @@ final class SmtpSession(conn: Conn,
       reset()
     }
 
+  /** DATA の全体にかけてよい時間。1回の読み込みごとのタイムアウトだけだと、少しずつ送って接続を保てるため。 */
+  private val DataDeadlineMs = 10 * 60 * 1000L
+
   /**
    * DATA の本文を読む（ドットの戻し、大きさの上限、SMTP スマグリングの対策）。
    * 単独の LF で終わる行は CRLF に直して受け付ける（送り方の雑な送信元がある）が、データの終わりの "." の行が
    * 単独の LF・CR と隣り合うもの（"\n.\r\n"・"\r\n.\n" など。別のメッセージを紛れ込ませる手口）と、行の途中の単独の CR は拒否する。
    */
-  /** DATA の全体にかけてよい時間。1回の読み込みごとのタイムアウトだけだと、少しずつ送って接続を保てるため。 */
-  private val DataDeadlineMs = 10 * 60 * 1000L
-
   private def readData(borrow: Long => Boolean): Either[String, Array[Byte]] = {
     val out = new ByteArrayOutputStream(64 * 1024)
     val deadline = System.currentTimeMillis() + DataDeadlineMs

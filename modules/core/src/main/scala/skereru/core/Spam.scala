@@ -31,6 +31,13 @@ enum SpamAction {
 
 final case class SpamVerdict(score: Double, hits: List[SpamHit], action: SpamAction) {
   def summary: String = hits.map(h => f"${h.rule}=${h.score}%.1f").mkString(" ")
+
+  /** なりすましの印（このサーバーのドメインを名乗る未認証のメール・DMARC の fail）があるか。 */
+  def spoofed: Boolean = hits.exists(h => SpamVerdict.SpoofRules(h.rule))
+}
+
+object SpamVerdict {
+  private val SpoofRules = Set("SPOOFED_LOCAL_DOMAIN", "DMARC_REJECT", "DMARC_QUARANTINE", "DMARC_FAIL_NONE")
 }
 
 final case class SpamThresholds(junk: Double = 5.0, reject: Double = 15.0)

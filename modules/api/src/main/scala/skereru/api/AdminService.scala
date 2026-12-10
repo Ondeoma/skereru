@@ -190,14 +190,14 @@ final class AdminService(xa: Transactor[IO],
     for {
       as <- users.agents
       keys <- users.agentApiKeys
-      addrs <- domains.addresses(None, None)
+      addrs <- domains.addressesOf(as.map(_.id))
     } yield as.map(u =>
       AgentDto(
         u.id,
         u.name,
         u.disabled,
         u.createdAt,
-        addrs.filter(_.userId.contains(u.id)).map(_.address),
+        addrs.getOrElse(u.id, Nil),
         keys.collect { case (uid, k) if uid == u.id => k }
       )
     )
@@ -226,7 +226,7 @@ final class AdminService(xa: Transactor[IO],
   def adminUsers(q: Option[String]): IO[List[AdminUserDto]] =
     for {
       us <- users.list(q, 500)
-      addrs <- domains.addresses(None, None)
+      addrs <- domains.addressesOf(us.map(_.id))
     } yield us.map { u =>
       AdminUserDto(
         u.id,
@@ -235,7 +235,7 @@ final class AdminService(xa: Transactor[IO],
         u.isAdmin,
         u.disabled,
         u.oidcSub.isDefined,
-        addrs.filter(_.userId.contains(u.id)).map(_.address),
+        addrs.getOrElse(u.id, Nil),
         u.usedBytes,
         u.quotaBytes.getOrElse(mcfg.defaultQuotaBytes),
         u.lastLoginAt,

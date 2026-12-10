@@ -57,28 +57,33 @@ final class ImapSession(conn: Conn,
     conn.setTimeout(60_000)
     out(s"* OK [CAPABILITY $capabilities] ${cfg.hostname} IMAP4rev1 skereru ready")
     while open do {
-      readCommand() match {
-        case None => open = false
-        case Some(Left(msg)) => out(s"* BAD $msg")
-        case Some(Right(bytes)) =>
-          val r = new ImapReader(bytes)
-          var tag = "*"
-          try {
-            tag = r.tag()
-            r.sp()
-            val cmd = r.atom().toUpperCase
-            handle(tag, cmd, r)
-          } catch {
-            case e: ImapSyntax => out(s"$tag BAD ${e.getMessage}")
-            case e: java.io.IOException => throw e
-            case e: Throwable =>
-              log(s"[imap] ${user.map(_.id).getOrElse("-")}: $e")
-              out(s"$tag NO [SERVERBUG] internal error")
-          }
-      }
+      try
+        readCommand() match {
+          case None => open = false
+          case Some(Left(msg)) => out(s"* BAD $msg")
+          case Some(Right(bytes)) =>
+            val r = new ImapReader(bytes)
+            var tag = "*"
+            try {
+              tag = r.tag()
+              r.sp()
+              val cmd = r.atom().toUpperCase
+              handle(tag, cmd, r)
+            } catch {
+              case e: ImapSyntax => out(s"$tag BAD ${e.getMessage}")
+              case e: java.io.IOException => throw e
+              case e: Throwable =>
+                log(s"[imap] ${user.map(_.id).getOrElse("-")}: $e")
+                out(s"$tag NO [SERVERBUG] internal error")
+            }
+        }
+      finally { DataBudget.release(borrowed); borrowed = 0 }
       conn.setTimeout(if user.isDefined then 30 * 60 * 1000 else 60_000)
     }
   }
+
+  // このコマンドのリテラルで DataBudget から借りている量（コマンドを処理したら返す）
+  private var borrowed = 0L
 
   /** コマンドを1つ読む（リテラルを含めて組み立てる）。 */
   private def readCommand(): Option[Either[String, Array[Byte]]] = {
@@ -102,6 +107,11 @@ final class ImapSession(conn: Conn,
               if n > limit - outBuf.size() then // n + size だと、巨大な n で桁あふれする
                 if m.group(2).isEmpty then return Some(Left("literal too large"))
                 else { open = false; out("* BYE literal too large"); return None }
+              // リテラル（APPEND の本文など）も、SMTP の DATA と同じく全接続で使ってよいメモリの量から借りる
+              if !DataBudget.acquire(n) then
+                if m.group(2).isEmpty then return Some(Left("server busy, try again later"))
+                else { open = false; out("* BYE server busy"); return None }
+              borrowed += n
               if m.group(2).isEmpty then out("+ Ready for literal data")
               outBuf.write("\r\n".getBytes)
               conn.readBytes(n.toInt) match {
@@ -228,12 +238,9 @@ final class ImapSession(conn: Conn,
     resp.filterNot(_ == "*") match {
       case None => out(s"$tag BAD Authentication cancelled")
       case Some(b64) =>
-        scala.util.Try(new String(
-          java.util.Base64.getDecoder.decode(b64.trim),
-          StandardCharsets.UTF_8
-        )).toOption.map(_.split('\u0000')) match {
-          case Some(Array(_, u, p)) => doLogin(tag, u, p)
-          case _ => out(s"$tag BAD Invalid response")
+        MailAuth.plain(b64) match {
+          case Some((u, p)) => doLogin(tag, u, p)
+          case None => out(s"$tag BAD Invalid response")
         }
     }
   }

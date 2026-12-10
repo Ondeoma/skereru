@@ -37,28 +37,15 @@ final class Signer(domains: DomainStore, box: skereru.auth.SecretBox, dns: Optio
         }
     }
 
-  def sign(raw: Array[Byte]): IO[Array[Byte]] = {
-    val root = Mime.parse(raw)
-    root.header("From").flatMap(Address.parseOne).map(_.domain) match {
+  /** From のドメインの鍵で DKIM の署名を付ける（鍵がなければそのまま）。 */
+  def sign(raw: Array[Byte]): IO[Array[Byte]] =
+    Mime.parse(raw).header("From").flatMap(Address.parseOne).map(_.domain) match {
       case None => IO.pure(raw)
       case Some(d) =>
-        domains.domainByName(d).map {
+        key(d).map {
           case None => raw
-          case Some(dom) =>
-            box.decrypt(dom.dkimPrivate).flatMap(k =>
-              scala.util.Try(java.util.Base64.getDecoder.decode(k)).toOption
-            ) match {
-              case None => raw
-              case Some(pk) =>
-                Dkim.sign(
-                  raw,
-                  dom.name,
-                  dom.dkimSelector,
-                  Dkim.privateKey(pk),
-                  Instant.now()
-                ).getBytes(StandardCharsets.ISO_8859_1) ++ raw
-            }
+          case Some((dom, pk)) =>
+            Dkim.sign(raw, dom.name, dom.dkimSelector, pk, Instant.now()).getBytes(StandardCharsets.ISO_8859_1) ++ raw
         }
     }
-  }
 }

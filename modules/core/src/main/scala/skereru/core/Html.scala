@@ -48,9 +48,10 @@ object Html {
   def sanitize(html: String, cidUrl: String => Option[String], allowRemote: Boolean): (String, Boolean) = {
     val dirty = Jsoup.parse(html)
     // <style> の中身は Safelist で消えるので、残す前に退避しておく（外部の読み込みは除く）
-    val styles = dirty.select("style").asScala.map(_.data()).map(stripCssUrls(_, allowRemote)).mkString("\n")
+    val rawStyles = dirty.select("style").asScala.map(d => unescapeCss(d.data())).toList
+    val styles = rawStyles.map(stripCssUrls(_, allowRemote)).mkString("\n")
     val clean = new Cleaner(safelist).clean(dirty)
-    var remote = false
+    var remote = rawStyles.exists(st => st.toLowerCase.contains("url(") || st.toLowerCase.contains("image-set("))
     clean.select("img").asScala.foreach { img =>
       val src = img.attr("src").trim
       if src.toLowerCase.startsWith("cid:") then
@@ -84,17 +85,15 @@ object Html {
       a.attr("target", "_blank")
       a.attr("rel", "noopener noreferrer nofollow")
     }
-    if styles.toLowerCase.contains("url(") then remote = true
     clean.outputSettings().prettyPrint(false)
     // 本文の中身だけを返す（<style> は先頭に置く。< を含む CSS は捨てる）
     val css = if styles.trim.isEmpty || styles.contains("<") then "" else s"<style>${styles}</style>"
     (css + clean.body().html(), remote)
   }
 
-  /** CSS の url(…) と @import を取り除く（allowRemote のときは https の url だけ残す）。 */
+  /** CSS の url(…) と @import を取り除く（allowRemote のときは https の url だけ残す）。css はエスケープを戻したもの。 */
   private def stripCssUrls(css: String, allowRemote: Boolean): String = {
-    // CSS のエスケープ（u\72l( など）は外部の読み込みを隠すのに使われるので、戻してから調べる
-    val noImport = unescapeCss(css).replaceAll("(?i)@import[^;]*;?", "")
+    val noImport = css.replaceAll("(?i)@import[^;]*;?", "")
     val noSet = if allowRemote then noImport else replaceCalls(noImport, ImageSet, _ => "none")
     val safe = noSet.replaceAll(
       "(?i)expression\\s*\\(",
@@ -131,10 +130,15 @@ object Html {
     sb.toString
   }
 
-  /** CSS のエスケープ（\72 や \r）を文字に戻す。 */
-  def unescapeCss(css: String): String =
-    """\\([0-9a-fA-F]{1,6})\s?|\\(.)""".r.replaceAllIn(
-      css,
+  private val CssEscape = """\\([0-9a-fA-F]{1,6})\s?|\\(.)""".r
+
+  /**
+   * CSS のエスケープ（\72 や \r）を文字に戻す。エスケープは外部の読み込み（u\72l( など）を隠すのに使われるので、
+   * 重ねたもの（\\75rl( など）も変わらなくなるまで戻し、それでも残る \ は捨てる（戻した結果を出力するため）。
+   */
+  def unescapeCss(css: String): String = {
+    def once(s: String) = CssEscape.replaceAllIn(
+      s,
       m =>
         java.util.regex.Matcher.quoteReplacement(
           if m.group(1) != null then
@@ -142,6 +146,13 @@ object Html {
           else m.group(2)
         )
     )
+    @annotation.tailrec
+    def loop(s: String, n: Int): String = {
+      val t = once(s)
+      if t == s || n == 0 then t else loop(t, n - 1)
+    }
+    loop(css, 8).replace("\\", "")
+  }
 
   /** HTML をテキストにする（段落・改行を保つ）。 */
   def toText(html: String): String = {

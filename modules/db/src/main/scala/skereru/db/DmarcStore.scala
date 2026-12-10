@@ -20,7 +20,10 @@ final class DmarcStore(xa: Transactor[IO]) extends TxStore(xa) {
   private val cols =
     fr"id, domain, org_name, report_id, policy, begin_at, end_at, total, passing, authenticated, received_at"
 
-  /** 保存する（同じ報告元・同じ ID の報告は1つだけ）。 */
+  /**
+   * 保存する（同じ報告元・同じ ID の報告は1つだけ）。
+   * 送信元が認証されていない報告は、ドメインごとに1日 UnauthenticatedPerDay 件まで（report_id を変えて送り続けられても溜めない）。
+   */
   def save(a: DmarcAggregate, authenticated: Boolean): IO[Unit] = {
     val rows = a.rows.map(r =>
       DmarcRowDto(
@@ -35,9 +38,12 @@ final class DmarcStore(xa: Transactor[IO]) extends TxStore(xa) {
         r.spfDomains
       )
     ).asJson
+    val domain = a.domain.toLowerCase
     tx(sql"""insert into dmarc_report (id, domain, org_name, email, report_id, policy, begin_at, end_at, total, passing, rows, authenticated)
-            values (${UUID.randomUUID()}, ${a.domain.toLowerCase}, ${a.orgName}, ${a.email}, ${a.reportId}, ${a.policy}, ${a.begin}, ${a.end},
-              ${a.total}, ${a.passing}, $rows, $authenticated)
+            select ${UUID.randomUUID()}, $domain, ${a.orgName}, ${a.email}, ${a.reportId}, ${a.policy}, ${a.begin}, ${a.end},
+              ${a.total}, ${a.passing}, $rows, $authenticated
+            where $authenticated or (select count(*) from dmarc_report
+              where domain = $domain and not authenticated and received_at > now() - interval '1 day') < ${DmarcStore.UnauthenticatedPerDay}
             on conflict (domain, org_name, report_id) do nothing""".update.run.void)
   }
 
@@ -54,4 +60,10 @@ final class DmarcStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def purge(days: Int): IO[Int] =
     tx(sql"delete from dmarc_report where received_at < now() - make_interval(days => $days)".update.run)
+}
+
+object DmarcStore {
+
+  /** 認証されていない報告を、ドメインごとに1日に保存する件数の上限。 */
+  val UnauthenticatedPerDay = 100
 }

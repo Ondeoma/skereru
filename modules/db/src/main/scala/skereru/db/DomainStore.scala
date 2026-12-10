@@ -80,6 +80,13 @@ final class DomainStore(xa: Transactor[IO]) extends TxStore(xa) {
       Sql.whereAnd(List(domainId.map(d => fr"a.domain_id = $d"), userId.map(u => fr"a.user_id = $u")).flatten) ++
       fr"order by a.address").query[AddressRow].to[List]
 
+  /** 利用者ごとのアドレス（一覧の画面向け。全件を読まずに、その利用者のものだけ引く）。 */
+  def addressesOf(userIds: List[UUID]): IO[Map[UUID, List[String]]] =
+    if userIds.isEmpty then IO.pure(Map.empty)
+    else
+      tx(sql"select user_id, address from address where user_id = any(${userIds.distinct.toArray}) order by address"
+        .query[(UUID, String)].to[List]).map(_.groupMap(_._1)(_._2))
+
   def address(addr: String): IO[Option[AddressRow]] = tx(addressC(addr))
   def addressC(addr: String): ConnectionIO[Option[AddressRow]] =
     (fr"select" ++ acols ++

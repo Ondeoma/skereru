@@ -17,14 +17,15 @@ final class Dkim(dns: Dns) {
 
   def verify(msg: Array[Byte], now: java.time.Instant): List[DkimResult] = {
     val (headers, bodyStart) = RawHeaders.split(msg)
-    headers.filter(_.name.equalsIgnoreCase("DKIM-Signature")).take(5).map(sig =>
-      verifyOne(msg, headers, bodyStart, sig, now)
-    )
+    // 本文の正規化は、方式（simple / relaxed）ごとに1回だけ行う
+    val bodies = scala.collection.mutable.Map.empty[String, Array[Byte]]
+    val body = (mode: String) =>
+      bodies.getOrElseUpdate(mode, canonBody(java.util.Arrays.copyOfRange(msg, bodyStart, msg.length), mode))
+    headers.filter(_.name.equalsIgnoreCase("DKIM-Signature")).take(5).map(sig => verifyOne(headers, body, sig, now))
   }
 
-  private def verifyOne(msg: Array[Byte],
-                        headers: List[RawHeader],
-                        bodyStart: Int,
+  private def verifyOne(headers: List[RawHeader],
+                        canonical: String => Array[Byte],
                         sig: RawHeader,
                         now: java.time.Instant): DkimResult = {
     val value = sig.raw.substring(sig.raw.indexOf(':') + 1)
@@ -50,12 +51,15 @@ final class Dkim(dns: Dns) {
     }
     val hashAlg = if algo.endsWith("sha1") then "SHA-1" else "SHA-256"
     // 本文のハッシュ
-    val body = canonBody(java.util.Arrays.copyOfRange(msg, bodyStart, msg.length), bc)
+    val body = canonical(if bc == "relaxed" then "relaxed" else "simple")
     val limit = t.get("l").flatMap(_.toLongOption)
     if limit.exists(_ > body.length) then return r("permerror", "l= が本文より長い")
     val limited = limit.fold(body)(l => body.take(l.toInt))
     val bh = MessageDigest.getInstance(hashAlg).digest(limited)
-    if !MessageDigest.isEqual(bh, Base64.getDecoder.decode(t("bh"))) then return r("fail", "本文のハッシュが一致しません")
+    // bh= が base64 でなければ、例外にせず permerror にする（受信を一時エラーにし続けない）
+    val expected = scala.util.Try(Base64.getDecoder.decode(t("bh"))).toOption
+    if expected.isEmpty then return r("permerror", "bh= が base64 ではありません")
+    if !MessageDigest.isEqual(bh, expected.get) then return r("fail", "本文のハッシュが一致しません")
     // ヘッダーの正規化（同じ名前は下から順に使う）
     val used = scala.collection.mutable.Map.empty[String, Int]
     val signed = new StringBuilder

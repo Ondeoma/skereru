@@ -31,7 +31,11 @@ final class OidcClient private (cfg: OidcConfig, http: Client[IO], meta: Ref[IO,
           t,
           c.get[String]("end_session_endpoint").toOption.flatMap(Uri.fromString(_).toOption)
         )
-        IO.fromEither(res).flatTap(m => meta.set(Some(m)))
+        // discovery の issuer は、設定の issuer と同じであること（OIDC Discovery 4.3。末尾の / の有無は問わない）
+        IO.fromEither(res).flatMap(m =>
+          if m.issuer.stripSuffix("/") == cfg.issuer.stripSuffix("/") then IO.pure(m)
+          else IO.raiseError(new RuntimeException(s"discovery の issuer（${m.issuer}）が設定の issuer と違います"))
+        ).flatTap(m => meta.set(Some(m)))
       }
   }
 

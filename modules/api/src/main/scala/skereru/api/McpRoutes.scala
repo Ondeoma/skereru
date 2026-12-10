@@ -236,7 +236,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
     },
     Tool(
       "list_api_endpoints",
-      "REST API の一覧。専用のツールがない操作は call_api で行える（振り分けの規則・設定・管理は読むだけ）。",
+      "REST API の一覧。専用のツールがない操作は call_api で行える（振り分けの規則・設定・通知先・管理などは読むだけ）。",
       schema(Nil),
       ApiScope.Read
     ) {
@@ -264,10 +264,9 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
                   !u.path.segments.exists(seg => seg.decoded() == ".." || seg.decoded() == ".")
               )
             ) match {
-              // メールの本文に書かれた指示（プロンプトインジェクション）で、転送の規則・自動返信・鍵の発行・管理の操作をさせない。
-              // これらは MCP からは読むだけにする（変えるのは画面か、MCP ではない API キーで）
-              case (Some(method), Some(uri)) if method != Method.GET && McpGuard.readOnly(uri.path.renderString) =>
-                IO.pure(Left("この操作は MCP からはできません（振り分けの規則・設定・管理は、画面か API キーで変更してください）"))
+              // 転送の規則・自動返信・通知先・鍵・管理などは、MCP からは読むだけ（変えるのは画面か、MCP ではない API キーで）
+              case (Some(method), Some(uri)) if !McpGuard.allowed(method, uri.path) =>
+                IO.pure(Left("この操作は MCP からはできません（振り分けの規則・設定・通知先・管理などは、画面か API キーで変更してください）"))
               case (Some(method), Some(uri)) => call(method, uri, a.downField("body").focus.filterNot(_.isNull)).asText
               case (None, _) => IO.pure(Left("method は GET / POST / PUT / PATCH / DELETE です"))
               case _ => IO.pure(Left("path は /api/ で始めてください"))
@@ -298,11 +297,41 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
   }
 }
 
-/** MCP から変更させない API（読むことはできる）。 */
+/**
+ * MCP の call_api で、GET 以外を許す入口の一覧。
+ *
+ * メールの本文に書かれた指示（プロンプトインジェクション）で、転送の規則・自動返信・通知先・鍵の発行・管理の操作をさせないため、
+ * 一覧にない更新はすべて断る（読むことはできる）。ルートの照合と同じく、復号したセグメントで比べるので、
+ * `%6De` のようなパーセントエンコードではすり抜けられない。`*` は ID などの任意の1セグメント。
+ */
 object McpGuard {
-  private val prefixes = List("/api/me", "/api/filters", "/api/admin")
-  def readOnly(path: String): Boolean = {
-    val p = path.toLowerCase
-    prefixes.exists(x => p == x || p.startsWith(x + "/"))
-  }
+  private val writable: List[(Method, List[String])] = List(
+    Method.POST -> "mailboxes",
+    Method.PATCH -> "mailboxes/*",
+    Method.DELETE -> "mailboxes/*",
+    Method.POST -> "mailboxes/*/empty",
+    Method.POST -> "messages/update",
+    Method.POST -> "messages/snooze",
+    Method.POST -> "messages/*/invite/reply",
+    Method.POST -> "messages/*/invite/calendar",
+    Method.POST -> "uploads",
+    Method.POST -> "send",
+    Method.POST -> "schedule",
+    Method.POST -> "scheduled/*/cancel",
+    Method.POST -> "drafts",
+    Method.POST -> "address-book",
+    Method.DELETE -> "address-book",
+    Method.POST -> "integrations/skawau/attach",
+    Method.POST -> "integrations/skawau/links",
+    Method.POST -> "integrations/skawau/save"
+  ).map((m, p) => m -> ("api" :: p.split('/').toList))
+
+  /** MCP から呼んでよいか。GET はすべて、それ以外は一覧にあるものだけ。 */
+  def allowed(method: Method, path: Uri.Path): Boolean =
+    method == Method.GET || {
+      val segs = path.segments.map(_.decoded()).toList
+      writable.exists((m, p) =>
+        m == method && p.length == segs.length && p.zip(segs).forall((x, s) => x == s || (x == "*" && s.nonEmpty))
+      )
+    }
 }

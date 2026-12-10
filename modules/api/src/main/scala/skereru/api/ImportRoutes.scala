@@ -38,7 +38,7 @@ final class ImportRoutes(importer: Importer,
     case req @ POST -> Root / "api" / "imports" / "tidy-gmail" => postTidyGmail(req)
   }
 
-  /** 前の版で日本語の Gmail のラベルがつながってできたフォルダを整理する. */
+  /** 日本語の Gmail のラベルがつながった名前のフォルダを整理する. */
   private def postTidyGmail(req: Request[IO]): IO[Response[IO]] =
     sessionOnly(req)(s => importer.tidyGmailFolders(s.user.id).flatMap(Ok(_)))
 

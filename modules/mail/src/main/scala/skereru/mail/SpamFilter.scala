@@ -23,7 +23,12 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
   def spfPasses(ip: InetAddress, mailFrom: String, helo: String): IO[Boolean] =
     IO.blocking(spf.check(ip, mailFrom, helo) == SpfResult.Pass)
 
-  final case class Result(verdict: SpamVerdict, auth: AuthResultDto, header: String, json: Json)
+  /** fromAuthenticated: From のドメインが SPF か DKIM で認証されたか（許可する差出人を効かせる条件）。 */
+  final case class Result(verdict: SpamVerdict,
+                          auth: AuthResultDto,
+                          header: String,
+                          json: Json,
+                          fromAuthenticated: Boolean)
 
   def check(raw: Array[Byte],
             root: MimePart,
@@ -90,20 +95,47 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
               dkimStr,
               s"${dmarcRes.result} (p=${dmarcRes.policy} header.from=$fromDomain)"
             )
-            val header =
-              s"Authentication-Results: ${cfg.hostname};\r\n\tspf=${spfRes.label} smtp.mailfrom=${
-                  if mailFrom.isEmpty then "<>" else mailFrom
-                };\r\n\t" +
-                (if dkimRes.isEmpty then "dkim=none"
-                 else
-                   dkimRes.map(r => s"dkim=${r.result} header.d=${r.domain} header.s=${r.selector}").mkString(
-                     ";\r\n\t"
-                   )) +
-                s";\r\n\tdmarc=${dmarcRes.result} (p=${dmarcRes.policy}) header.from=$fromDomain\r\n"
-            Result(v, auth, header, auth.asJson)
+            val header = SpamFilter.authHeader(cfg.hostname, spfRes, mailFrom, dkimRes, dmarcRes, fromDomain)
+            Result(
+              v,
+              auth,
+              header,
+              auth.asJson,
+              dmarcRes.pass || Dmarc.fromAuthenticated(fromDomain, spfRes, mfDomain, dkimRes)
+            )
           }
         }
       }
     }
+  }
+}
+
+object SpamFilter {
+
+  /** ヘッダーに入れてよい名前（ドメイン・セレクター）。外れるものは入れない（別の結果を足したように見せられないよう）。 */
+  private val Token = "[A-Za-z0-9._-]+".r
+  private def safe(s: String): Option[String] = Option(s).filter(Token.matches)
+
+  /** Authentication-Results（RFC 8601）。メールから取った値は、文字を確かめてから入れる。 */
+  def authHeader(hostname: String,
+                 spf: SpfResult,
+                 mailFrom: String,
+                 dkim: List[DkimResult],
+                 dmarc: DmarcResult,
+                 fromDomain: String): String = {
+    val mf =
+      if mailFrom.isEmpty then Some("<>")
+      else Some(mailFrom).filter(_.forall(c => c > ' ' && c < 0x7f && !";()\\\"".contains(c)))
+    val dkimPart =
+      if dkim.isEmpty then "dkim=none"
+      else
+        dkim.map(r =>
+          s"dkim=${r.result}" + safe(r.domain).fold("")(d => s" header.d=$d") + safe(r.selector).fold("")(x =>
+            s" header.s=$x"
+          )
+        ).mkString(";\r\n\t")
+    s"Authentication-Results: $hostname;\r\n\tspf=${spf.label}" + mf.fold("")(m => s" smtp.mailfrom=$m") +
+      s";\r\n\t$dkimPart;\r\n\tdmarc=${dmarc.result} (p=${dmarc.policy})" +
+      safe(fromDomain).fold("")(d => s" header.from=$d") + "\r\n"
   }
 }

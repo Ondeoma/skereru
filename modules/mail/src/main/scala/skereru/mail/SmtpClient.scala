@@ -1,6 +1,6 @@
 package skereru.mail
 
-import skereru.core.*
+import sbirds.net.NetGuard
 
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -26,8 +26,6 @@ final class SmtpClient(cfg: MailConfig, dns: JndiDns) {
           case Right(mxs) => Right(mxs.map(_._2 -> 25).take(5))
         }
     }
-
-  /** インターネットの外（内部のネットワーク）を指すアドレスか。 */
 
   /** 送る。宛先ごとの結果を返す（同じドメインの宛先をまとめて渡す）。 */
   def deliver(domain: String, sender: String, rcpts: List[String], raw: Array[Byte]): Map[String, RcptResult] =
@@ -67,12 +65,19 @@ final class SmtpClient(cfg: MailConfig, dns: JndiDns) {
     val implicitTls = relay.exists(_.tls == "ssl")
     // MX の名前が内部のアドレスを指していたら接続しない（中継サーバーは管理者が設定したものなので対象外）
     // 確かめた IP にそのままつなぐ（名前でつなぐと、OS がもう一度名前を引き、その間に内部のアドレスに変えられる＝DNS リバインディング）
+    // 名前解決の一時的な失敗・アドレスが無いときは一時エラーにして、次の MX・再送に回す
     val target: Option[java.net.InetAddress] =
-      if relay.isEmpty && !cfg.outboundAllowPrivate then {
-        sbirds.net.NetGuard.pick(host, dns.addresses(host).toOption.getOrElse(Nil)) match {
-          case Left(_) =>
-            return rcpts.map(_ -> RcptResult.Perm(s"550 5.4.4 $host は内部のアドレスを指しているため送れません")).toMap
-          case Right(ip) => Some(ip)
+      if relay.isEmpty then {
+        def all(r: RcptResult) = rcpts.map(_ -> r).toMap
+        dns.addresses(host) match {
+          case Left(e) => return all(RcptResult.Temp(s"$host の名前を引けません: $e"))
+          case Right(ips) =>
+            NetGuard.pick(host, ips, cfg.outboundPolicy) match {
+              case Right(ip) => Some(ip)
+              case Left(_: NetGuard.Rejected.Unresolvable) =>
+                return all(RcptResult.Temp(s"$host の IP アドレスが見つかりません"))
+              case Left(_) => return all(RcptResult.Perm(s"550 5.4.4 $host は内部のアドレスを指しているため送れません"))
+            }
         }
       } else None
     // TLS の名前（SNI・証明書の確認）には、IP ではなくホスト名を使う（startClientTls に host を渡している）
@@ -123,7 +128,7 @@ final class SmtpClient(cfg: MailConfig, dns: JndiDns) {
         if !results.values.exists(_ == RcptResult.Ok) then { cmd("QUIT"); results }
         else {
           expect(cmd("DATA"), _ == 354)
-          c.writeBytes(dotStuff(raw))
+          c.writeBytes(SmtpClient.dotStuff(raw))
           c.writeRaw(".\r\n")
           c.flush()
           val (code, text) = read()
@@ -143,10 +148,29 @@ final class SmtpClient(cfg: MailConfig, dns: JndiDns) {
       }
     } finally c.close()
   }
+}
 
-  private def dotStuff(raw: Array[Byte]): Array[Byte] = {
-    val s = new String(Compose.crlf(raw), StandardCharsets.ISO_8859_1)
-    val stuffed = s.split("\r\n", -1).map(l => if l.startsWith(".") then "." + l else l).mkString("\r\n")
-    (if stuffed.endsWith("\r\n") then stuffed else stuffed + "\r\n").getBytes(StandardCharsets.ISO_8859_1)
+object SmtpClient {
+
+  /** DATA で送る形にする（改行を CRLF にそろえ、"." で始まる行に "." を足し、最後を改行で終える）。バイト列のまま1回だけ走査する。 */
+  def dotStuff(raw: Array[Byte]): Array[Byte] = {
+    val out = new java.io.ByteArrayOutputStream(raw.length + raw.length / 64 + 2)
+    var lineStart = true
+    var i = 0
+    while i < raw.length do {
+      val c = raw(i)
+      if c == '\r' || c == '\n' then {
+        out.write('\r'); out.write('\n')
+        if c == '\r' && i + 1 < raw.length && raw(i + 1) == '\n' then i += 1
+        lineStart = true
+      } else {
+        if lineStart && c == '.' then out.write('.')
+        out.write(c)
+        lineStart = false
+      }
+      i += 1
+    }
+    if !lineStart || raw.isEmpty then { out.write('\r'); out.write('\n') }
+    out.toByteArray
   }
 }

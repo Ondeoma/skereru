@@ -39,9 +39,12 @@ object Compose {
     s"<${java.util.Base64.getUrlEncoder.withoutPadding().encodeToString(r)}@$domain>"
   }
 
+  /** ヘッダーの値から改行を取り除く（ヘッダーを足させない）。 */
+  private def oneLine(s: String): String = s.replaceAll("[\r\n]+", " ")
+
   private def ia(a: MailAddress): InternetAddress = {
-    val x = new InternetAddress(a.address)
-    a.nameDecoded.foreach(n => x.setPersonal(n, "UTF-8"))
+    val x = new InternetAddress(oneLine(a.address))
+    a.nameDecoded.foreach(n => x.setPersonal(oneLine(n), "UTF-8"))
     x
   }
 
@@ -53,11 +56,12 @@ object Compose {
     msg.setFrom(ia(o.from))
     if o.to.nonEmpty then msg.setRecipients(Message.RecipientType.TO, o.to.map(ia).toArray[jakarta.mail.Address])
     if o.cc.nonEmpty then msg.setRecipients(Message.RecipientType.CC, o.cc.map(ia).toArray[jakarta.mail.Address])
-    msg.setSubject(o.subject, "UTF-8")
+    msg.setSubject(oneLine(o.subject), "UTF-8")
     msg.setSentDate(Date.from(now))
-    o.inReplyTo.foreach(r => msg.setHeader("In-Reply-To", r))
-    if o.references.nonEmpty then msg.setHeader("References", MimeUtility.fold(12, o.references.mkString(" ")))
-    o.extraHeaders.foreach((k, v) => msg.setHeader(k, v))
+    o.inReplyTo.foreach(r => msg.setHeader("In-Reply-To", oneLine(r)))
+    if o.references.nonEmpty then
+      msg.setHeader("References", MimeUtility.fold(12, o.references.map(oneLine).mkString(" ")))
+    o.extraHeaders.foreach((k, v) => msg.setHeader(k, oneLine(v)))
 
     def textPart(): MimeBodyPart = {
       val p = new MimeBodyPart()

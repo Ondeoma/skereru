@@ -57,3 +57,11 @@ final class MailAuth(users: UserStore) {
     }
   }
 }
+
+object MailAuth {
+
+  /** SASL PLAIN の応答（base64 の「authzid NUL authcid NUL passwd」）から、ユーザー名とパスワードを取り出す。 */
+  def plain(b64: String): Option[(String, String)] =
+    scala.util.Try(new String(java.util.Base64.getDecoder.decode(b64.trim), java.nio.charset.StandardCharsets.UTF_8))
+      .toOption.map(_.split('\u0000')).collect { case Array(_, u, p) => (u, p) }
+}

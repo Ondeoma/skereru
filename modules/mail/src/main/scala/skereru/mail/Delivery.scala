@@ -231,13 +231,16 @@ final class Delivery(mail: MailStore,
           case Some(_) =>
             val listed = (l: List[String]) => MailSettingsDto.listed(l, from)
             val blocked = listed(settings.blockSenders)
-            val allowed = listed(settings.allowSenders)
+            // 許可する差出人は、From のドメインが認証されたときだけ効かせる（From を書き換えただけのなりすましを通さない）
+            val allowed = listed(settings.allowSenders) && spamRes.forall(_.fromAuthenticated)
+            // 規則の「迷惑メールにしない」も、なりすましの印があるときは効かせない
+            val spoofed = spamRes.exists(_.verdict.spoofed)
             // 受信を拒否する差出人（詳細画面の「この送信元をブロック」）: 既読にしてゴミ箱へ入れ、通知・転送・自動返信もしない
             val rejected = listed(settings.rejectSenders) && !allowed
             for {
               rules <- queue.rules(uid)
               o = Rules.apply(rules, raw, root, envelopeTo)
-              isJunk = (junk || blocked) && !allowed && !o.notSpam && !rejected
+              isJunk = (junk || blocked) && !allowed && !(o.notSpam && !spoofed) && !rejected
               silent = isJunk || rejected
               box <- (if rejected then mail.special(uid, SpecialUse.Trash)
                       else if isJunk then mail.special(uid, SpecialUse.Junk)

@@ -33,3 +33,17 @@ final class Dmarc(dns: Dns) {
     }
   }
 }
+
+object Dmarc {
+
+  /**
+   * From のドメインが認証されているか（DMARC の pass と同じ条件を、レコードの有無によらず緩い一致で見る）。
+   * From と同じ組織のドメインで、SPF（エンベロープの差出人）か DKIM（署名のドメイン）が pass なら認める。
+   */
+  def fromAuthenticated(fromDomain: String, spf: SpfResult, mailFromDomain: String, dkim: List[DkimResult]): Boolean =
+    fromDomain.nonEmpty && {
+      val org = OrgDomain.of(fromDomain)
+      (spf == SpfResult.Pass && mailFromDomain.nonEmpty && OrgDomain.of(mailFromDomain) == org) ||
+      dkim.exists(r => r.pass && OrgDomain.of(r.domain) == org)
+    }
+}

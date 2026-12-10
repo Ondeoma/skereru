@@ -20,7 +20,7 @@ object ApiCatalog {
     ),
     Endpoint("GET", "/api/messages/ids?mailboxId=&q=", "一覧と同じ条件のメッセージの ID（{ids, capped}。1万件まで。ページをまたいで選ぶ）"),
     Endpoint("GET", "/api/messages/{messageId}", "メッセージの詳細（本文・添付の一覧・送信ドメイン認証の結果）"),
-    Endpoint("GET", "/api/messages/{messageId}/thread?markRead=true", "スレッド（会話）"),
+    Endpoint("GET", "/api/messages/{messageId}/thread", "スレッド（会話。既読にはしない）"),
     Endpoint("GET", "/api/messages/{messageId}/raw", "メッセージの元のデータ（.eml）"),
     Endpoint("GET", "/api/messages/{messageId}/parts/{part}", "添付ファイル（part は 1.2 などの部品番号）"),
     Endpoint(

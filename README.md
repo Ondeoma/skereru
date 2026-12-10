@@ -134,7 +134,7 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `GREYLIST_DELAY` | グレイリストで、初めての送り手からの再送を受け付けるまでの秒数（既定 60） |
 | `RELAY_HOST` / `RELAY_PORT` / `RELAY_TLS` / `RELAY_USER` / `RELAY_PASSWORD` | 外への送信を中継するサーバー（未設定なら MX へ直接） |
 | `OUTBOUND_VERIFY_TLS` / `OUTBOUND_REQUIRE_TLS` | 外への送信で相手の証明書を確かめる・TLS を必須にする |
-| `OUTBOUND_ALLOW_PRIVATE` | `true` で、外への送信と IMAP の取り込みで内部のアドレスにもつなぐ（試験環境用。既定は断る） |
+| `OUTBOUND_ALLOW_PRIVATE` | `true` で、外への送信と IMAP の取り込みで社内のネットワーク（プライベートのアドレス）にもつなぐ（試験環境用。既定は断る。ループバック・リンクローカルは常に断る） |
 | `QUEUE_LIFETIME_HOURS` | 送れなかったメールを再送し続ける時間（既定 120）。過ぎたら送り手に不達を知らせる |
 | `MAX_CONNECTIONS` / `MAX_CONNECTIONS_PER_IP` | SMTP・IMAP・POP3 の同時の接続の上限（全体の既定 2000・IP ごとの既定 30） |
 | `JUNK_RETENTION_DAYS` / `TRASH_RETENTION_DAYS` | 迷惑メール・ごみ箱のメールを自動で消すまでの日数（既定いずれも 30） |
@@ -159,7 +159,7 @@ java -cp 'dist/lib/*' skereru.app.Main
 - API: 「設定 → APIキー・MCP」で APIキー（`skr_` で始まる）を発行し、`Authorization: Bearer <キー>` で送ります。
   スコープは `read`（参照）・`write`（整理・設定）・`send`（送信）・`admin`（管理。管理者のみ）。REST API の一覧: `GET /api/endpoints`。
 - 取り込み: 「設定 → 取り込み」で、Gmail などの IMAP サーバー（Gmail は `imap.gmail.com`・993番とアプリ パスワード）か、mbox・.eml のファイルを指定します。
-  IMAP の接続先が内部のアドレスを指すときはつなぎません（`OUTBOUND_ALLOW_PRIVATE=true` の試験環境を除く）。パスワードは暗号化して置き、取り込みが終わると消します。
+  IMAP の接続先が内部のアドレスを指すときはつなぎません（`OUTBOUND_ALLOW_PRIVATE=true` の試験環境では、プライベートのアドレスだけ許します）。パスワードは暗号化して置き、取り込みが終わると消します。
 - MCP: `POST /mcp`（Streamable HTTP）。例（Claude Code）:
 
 ```bash
@@ -212,6 +212,6 @@ claude mcp add --transport http skereru https://mail.example.com/mcp --header "A
 - **監査**: ログイン・失敗・ロック・APIキー/アプリパスワードの発行と失効・管理の操作を監査ログに残す
 - **外への接続**: 外への送信・IMAP の取り込みは、接続先が内部のアドレス（プライベート・ループバック・予約など）ならつながず、確かめた IP に固定してつなぐ
   （DNS リバインディング対策）。skuaka・stui・skawau の URL は管理者だけが決める。利用者が決めた通知先の URL も、送るたびに確かめて内部へは送らない（`NOTIFY_ALLOW_INTERNAL` で許した相手を除く）
-- **MCP**: メールの本文に書かれた指示で操作されないよう、MCP からは振り分けの規則・個人の設定・管理の API を変えられない（読むだけ）
+- **MCP**: メールの本文に書かれた指示で操作されないよう、MCP の call_api で変えられるのは許可の一覧にある API（メッセージの整理・下書き・送信など）だけ。振り分けの規則・個人の設定・通知先・管理の API は読むだけ
 - **DoS 対策**: 接続数（IP・/64・/48 ごと）、認証前のやりとりの時間、DATA に使うメモリと時間、MIME の部品数、検索の語の数、SSE の同時接続に上限。
   計算量が入力の二乗になる正規表現を使わない

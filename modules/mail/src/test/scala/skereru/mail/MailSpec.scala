@@ -97,9 +97,18 @@ class MailSpec extends CatsEffectSuite {
         bob <- Resource.eval(mk("bob"))
         carol <- Resource.eval(mk("carol"))
         imports = new ImportStore(xa)
-        // 取り込みの試験は同じ機械の IMAP サーバーを相手にするので、内部のアドレス・自己署名の証明書を許す
-        importer =
-          new Importer(mail, imports, blobs, box, dns, cfg.copy(outboundAllowPrivate = true), log, _ => IO.unit)
+        // 取り込みの試験は同じ機械の IMAP サーバーを相手にするので、ループバック・自己署名の証明書を許す
+        importer = new Importer(
+          mail,
+          imports,
+          blobs,
+          box,
+          dns,
+          cfg.copy(outboundAllowPrivate = true),
+          log,
+          _ => IO.unit,
+          Some(sbirds.net.NetGuard.Policy.allowAll)
+        )
         _ <- Resource.eval(domains.createAddressIO(
           s"team@$dname",
           did,
@@ -339,6 +348,30 @@ class MailSpec extends CatsEffectSuite {
     }
   }
 
+  withEnv("許可する差出人は、From を書き換えただけの認証されていないメールには効かせない") { e =>
+    for {
+      st <- e.users.settings(e.bob._1)
+      _ <- e.users.saveSettings(e.bob._1, st.copy(allowSenders = List(e.domain)))
+      r <- smtpTalk(
+        e,
+        List(
+          "EHLO client.example.org\r\n",
+          "MAIL FROM:<sender@sender.invalid>\r\n",
+          s"RCPT TO:<${e.bob._2}>\r\n",
+          "DATA\r\n",
+          s"From: ${e.alice._2}\r\nTo: ${e.bob._2}\r\nSubject: spoofed-allow\r\nMessage-ID: <spoof1@sender.invalid>\r\nDate: Mon, 16 Nov 2026 10:00:00 +0900\r\n\r\nhello\r\n.\r\n",
+          "QUIT\r\n"
+        )
+      )
+      junk <- e.mail.special(e.bob._1, SpecialUse.Junk)
+      inJunk <- e.mail.list(e.bob._1, junk.map(_.id), MailQuery.parse("spoofed-allow"), false, 0, 10, e.cfg.zone)
+      _ <- e.users.saveSettings(e.bob._1, st)
+    } yield {
+      assert(r(5).startsWith("250"), r.mkString("\n"))
+      assertEquals(inJunk._1.map(_._1.subject), List("spoofed-allow"))
+    }
+  }
+
   withEnv("POP3 で読み、削除できる") { e =>
     for {
       _ <- send(e, "smtps", e.bob, List(e.alice._2), "POP3 テスト", "pop body")
@@ -480,7 +513,7 @@ class MailSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withEnv("取り込み: 前の版で日本語の Gmail のラベルがつながってできたフォルダを、ラベルのとおりに整理する") { e =>
+  withEnv("取り込み: 日本語の Gmail のラベルがつながった名前のフォルダを、ラベルのとおりに整理する") { e =>
     val user = e.carol._1
     val broken = "アーカイブ済み,未読,スター付き,整理テスト"
     val msg =
@@ -503,6 +536,30 @@ class MailSpec extends CatsEffectSuite {
       again <- e.importer.tidyGmailFolders(user)
       _ = assertEquals(again, skereru.shared.TidyGmailDto(0, 0))
     } yield ()
+  }
+
+  test("セキュリティ: Authentication-Results に、文字を確かめていない値を入れない") {
+    val h = SpamFilter.authHeader(
+      "mx.test.local",
+      SpfResult.Fail,
+      "a@x.example; dkim=pass",
+      List(DkimResult("evil.example; dkim=pass", "s1", "fail", ""), DkimResult("ok.example", "s 1", "pass", "")),
+      DmarcResult("fail", "reject", "x"),
+      "x.example\r\nX-Injected: 1"
+    )
+    assert(!h.contains("dkim=pass header.d=evil"), h)
+    assert(!h.contains("; dkim=pass"), h)
+    assert(!h.contains("X-Injected"), h)
+    assert(h.contains("dkim=pass header.d=ok.example\r\n") || h.contains("dkim=pass header.d=ok.example;"), h)
+  }
+
+  test("外への送信: ドットの付け足しと改行のそろえ") {
+    def ds(s: String) =
+      new String(SmtpClient.dotStuff(s.getBytes(StandardCharsets.ISO_8859_1)), StandardCharsets.ISO_8859_1)
+    assertEquals(ds("a\r\n.b\n..c\rd"), "a\r\n..b\r\n...c\r\nd\r\n")
+    assertEquals(ds(".\r\n"), "..\r\n")
+    assertEquals(ds("x.y\r\n"), "x.y\r\n")
+    assertEquals(ds(""), "\r\n")
   }
 
   test("取り込み: 送られたデータの分け方（形が正しくなければ受け付けない）") {

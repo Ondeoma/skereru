@@ -5,7 +5,6 @@ import skereru.db.*
 import skereru.shared.{Flag, SpecialUse}
 
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 /** POP3 のセッション（RFC 1939 + STLS・UIDL・TOP・SASL PLAIN）。受信トレイだけを扱う。 */
 final class Pop3Session(conn: Conn,
@@ -76,11 +75,9 @@ final class Pop3Session(conn: Conn,
                 if !p.headOption.exists(_.equalsIgnoreCase("PLAIN")) then fail("Unsupported mechanism")
                 else {
                   val resp = p.lift(1).orElse { conn.write("+ \r\n"); conn.readLine(4096) }
-                  resp.flatMap(r =>
-                    scala.util.Try(new String(Base64.getDecoder.decode(r.trim), StandardCharsets.UTF_8)).toOption
-                  ).map(_.split('\u0000')) match {
-                    case Some(Array(_, u, pw)) => login(u, pw)
-                    case _ => fail("Invalid response")
+                  resp.flatMap(MailAuth.plain) match {
+                    case Some((u, pw)) => login(u, pw)
+                    case None => fail("Invalid response")
                   }
                 }
               }

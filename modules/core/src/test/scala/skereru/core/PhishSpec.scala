@@ -7,31 +7,31 @@ class PhishSpec extends munit.FunSuite {
 
   private def bytes(s: String) = s.replace("\n", "\r\n").getBytes(UTF_8)
 
-  private val protectedDomains = Set("ds-system.co.jp", "example-bank.jp")
+  private val protectedDomains = Set("example.co.jp", "example-bank.example")
 
   private def kind(d: String) = Lookalike.find(d, protectedDomains).map(_.kind)
 
   test("よく似たドメイン: 見た目の似た文字・1 文字違い・末尾だけ違うもの") {
-    assertEquals(kind("ds-systern.co.jp"), Some(LookalikeKind.Homoglyph)) // rn と m
-    assertEquals(kind("dssystem.co.jp"), Some(LookalikeKind.Homoglyph)) // ハイフンを抜いたもの
-    assertEquals(kind("exampie-bank.jp"), Some(LookalikeKind.Homoglyph)) // i と l
-    assertEquals(kind(java.net.IDN.toASCII("ds-s\u0443stem.co.jp")), Some(LookalikeKind.Homoglyph)) // キリル文字の у
-    assertEquals(kind("ds-systen.co.jp"), Some(LookalikeKind.Typo))
-    assertEquals(kind("example-bnak.jp"), Some(LookalikeKind.Typo)) // 隣と入れ替え
-    assertEquals(kind("ds-system.com"), Some(LookalikeKind.OtherSuffix))
-    assertEquals(kind("mail.ds-systen.co.jp"), Some(LookalikeKind.Typo)) // サブドメインも組織ドメインで比べる
+    assertEquals(kind("exarnple.co.jp"), Some(LookalikeKind.Homoglyph)) // rn と m
+    assertEquals(kind("examplebank.example"), Some(LookalikeKind.Homoglyph)) // ハイフンを抜いたもの
+    assertEquals(kind("exampie-bank.example"), Some(LookalikeKind.Homoglyph)) // i と l
+    assertEquals(kind(java.net.IDN.toASCII("ex\u0430mple.co.jp")), Some(LookalikeKind.Homoglyph)) // キリル文字の а
+    assertEquals(kind("exanple.co.jp"), Some(LookalikeKind.Typo))
+    assertEquals(kind("example-bnak.example"), Some(LookalikeKind.Typo)) // 隣と入れ替え
+    assertEquals(kind("example.com"), Some(LookalikeKind.OtherSuffix))
+    assertEquals(kind("mail.exanple.co.jp"), Some(LookalikeKind.Typo)) // サブドメインも組織ドメインで比べる
   }
 
   test("よく似たドメイン: 守るドメインそのもの・サブドメイン・関係のないドメインは似ているとしない") {
-    assertEquals(kind("ds-system.co.jp"), None)
-    assertEquals(kind("mail.ds-system.co.jp"), None)
+    assertEquals(kind("example.co.jp"), None)
+    assertEquals(kind("mail.example.co.jp"), None)
     assertEquals(kind("google.com"), None)
     assertEquals(Lookalike.find("abcd.jp", Set("abce.jp")), None) // 短い名前の 1 文字違いは別の会社が多い
   }
 
   test("リンクの文字に見えるホスト名") {
-    assertEquals(Urls.hostInText("https://www.example-bank.jp/login"), Some("example-bank.jp"))
-    assertEquals(Urls.hostInText("example-bank.jp"), Some("example-bank.jp"))
+    assertEquals(Urls.hostInText("https://www.example-bank.example/login"), Some("example-bank.example"))
+    assertEquals(Urls.hostInText("example-bank.example"), Some("example-bank.example"))
     assertEquals(Urls.hostInText("こちらをクリック"), None)
     assertEquals(
       Urls.orgDomains(List("https://a.b.example.co.jp/x", "http://1.2.3.4/", "https://x.example.co.jp/")),
@@ -61,13 +61,13 @@ class PhishSpec extends munit.FunSuite {
   }
   private val date = Dates.rfc5322(Instant.now(), ZoneId.of("Asia/Tokyo"))
   private def html(from: String, body: String) =
-    s"From: $from\nTo: a@ds-system.co.jp\nSubject: s\nMessage-ID: <1@x>\nDate: $date\nContent-Type: text/html; charset=utf-8\n\n$body\n"
+    s"From: $from\nTo: a@example.co.jp\nSubject: s\nMessage-ID: <1@x>\nDate: $date\nContent-Type: text/html; charset=utf-8\n\n$body\n"
   private def rules(in: SpamInput) = SpamRules.evaluate(in, SpamThresholds()).hits.map(_.rule)
 
   test("フィッシング: 見た目と行き先が違うリンク・よく似た差出人とリンク先") {
     val r = rules(input(html(
-      "Bank <info@exarnple-bank.jp>",
-      """<a href="https://login.evil.example/x">https://www.example-bank.jp/login</a> <a href="https://example-bnak.jp/">here</a>"""
+      "Bank <info@exarnple-bank.example>",
+      """<a href="https://login.evil.example/x">https://www.example-bank.example/login</a> <a href="https://example-bnak.example/">here</a>"""
     )))
     assert(r.contains("LINK_TEXT_MISMATCH"), r)
     assert(r.contains("FROM_LOOKALIKE_DOMAIN"), r)
@@ -80,7 +80,7 @@ class PhishSpec extends munit.FunSuite {
     assert(rules(input(msg)).contains("LINK_TEXT_MISMATCH"))
     val signed = List(DkimResult("shop.example", "s1", "pass", ""))
     assert(!rules(input(msg, signed)).contains("LINK_TEXT_MISMATCH"))
-    assert(!rules(input(html("x <x@ds-system.co.jp>", """<a href="https://ds-system.co.jp/a">ds-system.co.jp</a>""")))
+    assert(!rules(input(html("x <x@example.co.jp>", """<a href="https://example.co.jp/a">example.co.jp</a>""")))
       .exists(_.contains("LOOKALIKE")))
   }
 

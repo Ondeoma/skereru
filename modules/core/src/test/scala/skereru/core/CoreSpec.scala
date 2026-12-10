@@ -113,6 +113,10 @@ class CoreSpec extends munit.FunSuite {
       ))
     )
     intercept[ImapSyntax](new ImapReader("FOO".getBytes(UTF_8)).searchKeys())
+    // 入れ子の深い式は、スタックをあふれさせずに断る
+    intercept[ImapSyntax](new ImapReader(("NOT " * 10000 + "ALL").getBytes(UTF_8)).searchKeys())
+    intercept[ImapSyntax](new ImapReader(("(" * 10000 + "ALL" + ")" * 10000).getBytes(UTF_8)).searchKeys())
+    assert(new ImapReader(("NOT " * 10 + "ALL").getBytes(UTF_8)).searchKeys() != null)
   }
 
   test("修正 UTF-7 のメールボックス名") {
@@ -164,6 +168,22 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(spf.check(ip("192.0.2.1"), "a@loop.example", "h"), SpfResult.PermError)
   }
 
+  test("セキュリティ: 壊れた SPF・DKIM の値は例外にせず permerror、ip4 にホスト名を書いても名前を引かない") {
+    val dns = FakeDns(
+      Map(
+        "macro.example" -> List("v=spf1 exists:%{i\\p}.x.example -all"),
+        "host.example" -> List("v=spf1 ip4:localhost ip6:localhost -all")
+      )
+    )
+    val spf = new Spf(dns)
+    assertEquals(spf.check(InetAddress.getByName("192.0.2.1"), "a@macro.example", "h"), SpfResult.PermError)
+    assertEquals(spf.check(InetAddress.getByName("127.0.0.1"), "a@host.example", "h"), SpfResult.Fail)
+    val msg = bytes(
+      "DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=s; h=from; bh=!!!; b=AAAA\nFrom: a@example.com\n\nhi\n"
+    )
+    assertEquals(new Dkim(dns).verify(msg, Instant.now()).map(_.result), List("permerror"))
+  }
+
   test("DKIM: 署名して検証できる。本文を変えると fail") {
     val (priv, pub) = Dkim.generate()
     val dns = FakeDns(Map("s1._domainkey.example.com" -> List(Dkim.dnsRecord(pub))))
@@ -202,8 +222,26 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(OrgDomain.of("a.b.example.co.jp"), "example.co.jp")
   }
 
+  test("セキュリティ: 許可する差出人を効かせる条件（From のドメインに揃った SPF か DKIM の pass）") {
+    val pass = List(DkimResult("mail.example.com", "s", "pass", ""))
+    assert(Dmarc.fromAuthenticated("example.com", SpfResult.Pass, "bounce.example.com", Nil))
+    assert(Dmarc.fromAuthenticated("example.com", SpfResult.Fail, "other.example.org", pass))
+    assert(!Dmarc.fromAuthenticated("example.com", SpfResult.Pass, "other.example.org", Nil))
+    assert(!Dmarc.fromAuthenticated("example.com", SpfResult.Fail, "example.com", Nil))
+    assert(!Dmarc.fromAuthenticated(
+      "example.com",
+      SpfResult.None,
+      "",
+      List(DkimResult("example.com", "s", "fail", ""))
+    ))
+    assert(!Dmarc.fromAuthenticated("", SpfResult.Pass, "example.com", pass))
+    assert(SpamVerdict(10, List(SpamHit("SPOOFED_LOCAL_DOMAIN", 10, "")), SpamAction.Junk).spoofed)
+    assert(SpamVerdict(8, List(SpamHit("DMARC_REJECT", 8, "")), SpamAction.Junk).spoofed)
+    assert(!SpamVerdict(3, List(SpamHit("SPF_FAIL", 3, "")), SpamAction.Deliver).spoofed)
+  }
+
   test("迷惑メールの規則: 危険な添付・なりすまし") {
-    val m = bytes("From: CEO <ceo@ourcorp.jp>\nSubject: URGENT!!!\n\nhi\n")
+    val m = bytes("From: CEO <ceo@ourcorp.example>\nSubject: URGENT!!!\n\nhi\n")
     val in = SpamInput(
       m,
       Mime.parse(m),
@@ -213,7 +251,7 @@ class CoreSpec extends munit.FunSuite {
       "x@evil.example",
       SpfResult.Fail,
       Nil,
-      DmarcResult("none", "none", "ourcorp.jp"),
+      DmarcResult("none", "none", "ourcorp.example"),
       Nil,
       None,
       claimsLocalDomain = true,
@@ -388,6 +426,24 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(Compose.baseSubject("Re: Fwd: 返信: 見積"), "見積")
   }
 
+  test("セキュリティ: 件名・In-Reply-To・References・表示名の改行でヘッダーを足させない") {
+    val o = Outgoing(
+      MailAddress(Some("山田\r\nBcc: x@evil.example"), "taro", "example.com"),
+      List(MailAddress(None, "b", "example.org")),
+      Nil,
+      "件名\r\nBcc: y@evil.example",
+      "本文",
+      None,
+      Nil,
+      Some("<p@x>\r\nBcc: z@evil.example"),
+      List("<p@x>\nX-Injected: 1")
+    )
+    val root = Mime.parse(Compose.build(o, "<id@example.com>", Instant.now(), ZoneId.of("Asia/Tokyo")))
+    assertEquals(root.header("Bcc"), None)
+    assertEquals(root.header("X-Injected"), None)
+    assertEquals(root.headerDecoded("Subject"), Some("件名 Bcc: y@evil.example"))
+  }
+
   test("ヘッダーの符号化と復号（分割されたマルチバイト・生の UTF-8）") {
     val enc = Mime.encodeHeader("とても長い日本語の件名をきちんと符号化して復号できることを確かめるための文字列です")
     assertEquals(Mime.decodeHeader(enc.replace("\r\n", "")), "とても長い日本語の件名をきちんと符号化して復号できることを確かめるための文字列です")
@@ -396,7 +452,7 @@ class CoreSpec extends munit.FunSuite {
   }
 
   test("セキュリティ: From と揃っていない SPF の pass では、自ドメインのなりすましの判定を外さない") {
-    val m = bytes("From: CEO <ceo@ourcorp.jp>\nTo: a@ourcorp.jp\nSubject: x\nMessage-ID: <1@x>\nDate: " +
+    val m = bytes("From: CEO <ceo@ourcorp.example>\nTo: a@ourcorp.example\nSubject: x\nMessage-ID: <1@x>\nDate: " +
       Dates.rfc5322(Instant.now(), ZoneId.of("Asia/Tokyo")) + "\n\nhi\n")
     val base = SpamInput(
       m,
@@ -407,7 +463,7 @@ class CoreSpec extends munit.FunSuite {
       "x@attacker.example",
       SpfResult.Pass,
       Nil,
-      DmarcResult("none", "none", "ourcorp.jp"),
+      DmarcResult("none", "none", "ourcorp.example"),
       Nil,
       None,
       claimsLocalDomain = true,
@@ -415,7 +471,7 @@ class CoreSpec extends munit.FunSuite {
       now = Instant.now()
     )
     assert(SpamRules.evaluate(base, SpamThresholds()).hits.exists(_.rule == "SPOOFED_LOCAL_DOMAIN"))
-    val aligned = base.copy(mailFrom = "bounce@ourcorp.jp")
+    val aligned = base.copy(mailFrom = "bounce@ourcorp.example")
     assert(!SpamRules.evaluate(aligned, SpamThresholds()).hits.exists(_.rule == "SPOOFED_LOCAL_DOMAIN"))
   }
 
@@ -436,6 +492,15 @@ class CoreSpec extends munit.FunSuite {
       allowRemote = false
     )
     assert(!h.contains("t.example"), h)
+    // エスケープを重ねたもの（\\75rl( → \75rl( → url(）も取り除き、外部の画像があることを知らせる
+    val (h2, remote) = Html.sanitize(
+      """<style>p{background:\\75rl(https://t.example/c.png)} @\\69mport 'https://t.example/d.css';</style><p style="background:\\75rl(https://t.example/e.png)">z</p>""",
+      _ => None,
+      allowRemote = false
+    )
+    assert(!h2.contains("t.example"), h2)
+    assert(!h2.contains("\\"), h2)
+    assert(remote)
   }
 
   test("宛先の書き方とメールボックス名の検査（画面と共通）") {
@@ -474,11 +539,11 @@ class CoreSpec extends munit.FunSuite {
   }
 
   test("セキュリティ: From の末尾のドットや複数の From で、自ドメインのなりすましの判定を外さない") {
-    assertEquals(Address.parseOne("CEO <ceo@ourcorp.jp.>").map(_.domain), Some("ourcorp.jp"))
-    assertEquals(Address.parseOne("ceo@ourcorp.jp;").map(_.domain), Some("ourcorp.jp"))
+    assertEquals(Address.parseOne("CEO <ceo@ourcorp.example.>").map(_.domain), Some("ourcorp.example"))
+    assertEquals(Address.parseOne("ceo@ourcorp.example;").map(_.domain), Some("ourcorp.example"))
     val date = Dates.rfc5322(Instant.now(), ZoneId.of("Asia/Tokyo"))
     def eval(head: String) = {
-      val m = bytes(head + "To: a@ourcorp.jp\nSubject: x\nMessage-ID: <1@x>\nDate: " + date + "\n\nhi\n")
+      val m = bytes(head + "To: a@ourcorp.example\nSubject: x\nMessage-ID: <1@x>\nDate: " + date + "\n\nhi\n")
       SpamRules.evaluate(
         SpamInput(
           m,
@@ -500,8 +565,8 @@ class CoreSpec extends munit.FunSuite {
       ).hits.map(_.rule)
     }
     // 認証された attacker.example の陰に、自ドメインを紛れ込ませる
-    assert(eval("From: x@attacker.example, ceo@ourcorp.jp\n").contains("SPOOFED_LOCAL_DOMAIN"))
-    val two = eval("From: x@attacker.example\nFrom: ceo@ourcorp.jp\n")
+    assert(eval("From: x@attacker.example, ceo@ourcorp.example\n").contains("SPOOFED_LOCAL_DOMAIN"))
+    val two = eval("From: x@attacker.example\nFrom: ceo@ourcorp.example\n")
     assert(two.contains("FROM_MULTIPLE_HEADERS") && two.contains("SPOOFED_LOCAL_DOMAIN"), two.toString)
     assert(eval("From: x@attacker.example\nSubject: 至急\n").contains("DUPLICATE_HEADERS"))
   }

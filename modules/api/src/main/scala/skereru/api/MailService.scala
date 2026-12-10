@@ -107,8 +107,7 @@ final class MailService(mail: MailStore,
         }
     }
 
-  /** HTML の本文（無害化済み）。images=false なら外部の画像は読み込まない。 */
-  /** 戻り値は（HTML、外部の画像があるか、外部の画像を許したか）。 */
+  /** HTML の本文（無害化済み）。images=false なら外部の画像は読み込まない。戻り値は（HTML、外部の画像があるか、外部の画像を許したか）。 */
   def html(userId: UUID, id: UUID, images: Boolean): Res[Option[(String, Boolean, Boolean)]] =
     IO.both(load(userId, id), users.settings(userId)).map {
       (r, settings) =>
@@ -121,9 +120,13 @@ final class MailService(mail: MailStore,
     }
 
   def detail(userId: UUID, id: UUID): Res[MessageDetailDto] =
-    IO.both(load(userId, id), users.settings(userId)).flatMap {
-      case (Left(f), _) => IO.pure(Left(f))
-      case (Right((m, raw)), settings) =>
+    users.settings(userId).flatMap(detailWith(userId, id, _))
+
+  /** 詳細（設定は呼ぶ側で1回だけ取る。スレッドでメッセージごとに引き直さない）。 */
+  private def detailWith(userId: UUID, id: UUID, settings: MailSettingsDto): Res[MessageDetailDto] =
+    load(userId, id).flatMap {
+      case Left(f) => IO.pure(Left(f))
+      case Right((m, raw)) =>
         val root = Mime.parse(raw)
         val from = root.header("From").flatMap(Address.parseOne)
         (mail.mailbox(m.mailboxId), firstContact(userId, from)).parTupled.map { (box, first) =>
@@ -188,8 +191,8 @@ final class MailService(mail: MailStore,
     case _ => IO.pure(false)
   }
 
-  /** スレッド（開いたメッセージの会話）。markRead なら未読を既読にする。 */
-  def thread(userId: UUID, id: UUID, markRead: Boolean): Res[ThreadDto] =
+  /** スレッド（開いたメッセージの会話）。読むだけで、既読にはしない（既読にするのは POST /api/messages/update）。 */
+  def thread(userId: UUID, id: UUID): Res[ThreadDto] =
     mail.find(userId, id).flatMap {
       case None => IO.pure(Left(AppError(ErrorCode.MessageNotFound)))
       case Some(m) =>
@@ -203,18 +206,10 @@ final class MailService(mail: MailStore,
             x.messageId.isEmpty || x.id == m.id ||
               !ms1.exists(y => y.messageId == x.messageId && (y.id == m.id || ms1.indexOf(y) < ms1.indexOf(x)))
           )
-          details <-
-            ms.traverse(x => detail(userId, x.id): IO[Either[AppError, MessageDetailDto]]).map(_.flatMap(_.toOption))
-          unread = ms.filterNot(_.flags.contains(Flag.Seen)).map(_.id)
-          _ <- IO.whenA(markRead && unread.nonEmpty)(mail.setFlags(userId, unread, List(Flag.Seen), Nil) *>
-            changed(userId))
-        } yield Right(ThreadDto(
-          m.threadId,
-          m.subject,
-          details.map(d =>
-            if unread.contains(d.summary.id) && markRead then d.copy(summary = d.summary.copy(seen = true)) else d
-          )
-        ))
+          settings <- users.settings(userId)
+          details <- ms.traverse(x => detailWith(userId, x.id, settings): IO[Either[AppError, MessageDetailDto]])
+            .map(_.flatMap(_.toOption))
+        } yield Right(ThreadDto(m.threadId, m.subject, details))
     }
 
   def raw(userId: UUID, id: UUID): Res[(MsgMeta, Array[Byte])] = load(userId, id)

@@ -271,7 +271,18 @@ final class ImapReader(bytes: Array[Byte]) {
     scala.util.Try(LocalDate.parse(norm, dateFmt)).getOrElse(throw ImapSyntax(s"invalid date: $s"))
   }
 
-  def searchKey(): SearchKey =
+  // OR・NOT・かっこの入れ子の深さ（深い式でスタックをあふれさせない）
+  private var searchDepth = 0
+
+  def searchKey(): SearchKey = {
+    searchDepth += 1
+    try {
+      if searchDepth > ImapReader.MaxSearchDepth then throw ImapSyntax("search key nested too deeply")
+      searchKeyAt()
+    } finally searchDepth -= 1
+  }
+
+  private def searchKeyAt(): SearchKey =
     if peek == '(' then {
       pos += 1
       val keys = ArrayBuffer.empty[SearchKey]
@@ -328,4 +339,10 @@ final class ImapReader(bytes: Array[Byte]) {
         case other => throw ImapSyntax(s"unknown search key: $other")
       }
     }
+}
+
+object ImapReader {
+
+  /** SEARCH の入れ子の深さの上限。 */
+  val MaxSearchDepth = 20
 }

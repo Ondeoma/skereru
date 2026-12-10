@@ -148,6 +148,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case ImportWorkerFailed extends ErrorCode("SKERERU-9108", 500, "取り込みの処理に失敗しました")
   case ImportJobFailed extends ErrorCode("SKERERU-9109", 500, "メールの取り込みに失敗しました")
   case McpToolFailed extends ErrorCode("SKERERU-9110", 500, "MCP のツールの実行に失敗しました")
+  case ImportMessageFailed extends ErrorCode("SKERERU-9111", 500, "取り込みで1通の保存に失敗しました")
   case DeliveryFailed extends ErrorCode("SKERERU-9201", 500, "メールの配送に失敗しました")
   case NewMailHookFailed extends ErrorCode("SKERERU-9202", 500, "新着の通知に失敗しました")
   case ForwardFailed extends ErrorCode("SKERERU-9203", 500, "メールの転送に失敗しました")

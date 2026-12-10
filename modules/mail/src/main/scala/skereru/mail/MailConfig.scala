@@ -1,5 +1,6 @@
 package skereru.mail
 
+import sbirds.net.NetGuard
 import skereru.core.SpamThresholds
 
 import java.net.InetAddress
@@ -47,14 +48,19 @@ final case class MailConfig(
   outboundVerifyTls: Boolean = false,
   /** 外へ送るときに TLS を必須にする（相手が STARTTLS に対応していなければ送らない）。 */
   outboundRequireTls: Boolean = false,
-  /** 外への送信で、内部のアドレス（プライベート・ループバック）の MX にも送る（試験環境用）。 */
+  /** 外への送信・IMAP の取り込みで、社内のネットワーク（プライベートのアドレス）にもつなぐ（試験環境用。ループバック・リンクローカルは断る）。 */
   outboundAllowPrivate: Boolean = false,
   queueLifetimeHours: Int = 120,
   junkRetentionDays: Int = 30,
   trashRetentionDays: Int = 30,
   zone: ZoneId = ZoneId.of("Asia/Tokyo"),
   imapIdlePollMs: Int = 2000,
-  version: String = "0.1.0")
+  version: String = "0.1.0") {
+
+  /** 外への接続（送信の MX・取り込みの IMAP）で、つないでよいアドレス。 */
+  def outboundPolicy: NetGuard.Policy =
+    if outboundAllowPrivate then NetGuard.Policy(NetGuard.Allow.Private) else NetGuard.Policy.publicOnly
+}
 
 object MailConfig {
   val PublicResolvers: List[String] = List("1.1.1.1", "8.8.8.8")

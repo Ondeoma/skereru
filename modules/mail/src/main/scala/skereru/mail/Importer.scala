@@ -24,7 +24,7 @@ import scala.concurrent.duration.*
 
 /** 1通の取り込みの結果。 */
 enum ImportOutcome {
-  case Imported, Duplicate, TooLarge, OverQuota
+  case Imported, Duplicate, TooLarge, OverQuota, Failed
 }
 
 /** IMAP の取り込みの接続先（暗号化して import_job に置く）。 */
@@ -42,7 +42,11 @@ final class Importer(mail: MailStore,
                      dns: JndiDns,
                      cfg: MailConfig,
                      log: String => Unit,
-                     notify: UUID => IO[Unit]) {
+                     notify: UUID => IO[Unit],
+                     netPolicy: Option[NetGuard.Policy] = None) {
+
+  // 取り込み元の IMAP につないでよいアドレス（試験では同じ機械のサーバーを相手にするため、差し替えられるようにする）
+  private val policy = netPolicy.getOrElse(cfg.outboundPolicy)
 
   // ---------------------------------------------------------------- 1通の取り込み（IMAP・ファイルで共通）
 
@@ -146,14 +150,14 @@ final class Importer(mail: MailStore,
               !h.name.equalsIgnoreCase("X-Gmail-Labels") && !h.name.equalsIgnoreCase("X-GM-THRID")
             )
             msgs.map(Compose.crlf).traverse(raw =>
-              importOne(userId, strip(raw), boxes, filePlacement(raw, folder), None).handleError(_ =>
-                ImportOutcome.TooLarge
+              importOne(userId, strip(raw), boxes, filePlacement(raw, folder), None).handleErrorWith(e =>
+                Log.report(ErrorCode.ImportMessageFailed, s"$jobId: $e", e).as(ImportOutcome.Failed)
               )
             ).flatMap { rs =>
               val dto = ImportBatchDto(
                 rs.count(_ == ImportOutcome.Imported),
                 rs.count(_ == ImportOutcome.Duplicate),
-                rs.count(o => o == ImportOutcome.TooLarge || o == ImportOutcome.OverQuota) +
+                rs.count(o => o != ImportOutcome.Imported && o != ImportOutcome.Duplicate) +
                   math.max(0, math.min(tooLarge, 10_000))
               )
               store.progress(jobId, dto.imported, dto.skipped, dto.failed) *>
@@ -165,8 +169,8 @@ final class Importer(mail: MailStore,
   // ---------------------------------------------------------------- 取り込み済みのフォルダの整理
 
   /**
-   * 前の版で、日本語の Gmail のラベルが1つにつながってできたフォルダ（「アーカイブ済み,重要,開封済み」など）を整理する。
-   * 名前をラベルに分け直して、今の版の取り込みと同じ置き場所（ラベルのフォルダ・受信トレイ・アーカイブなど）にメールを移し、
+   * 日本語の Gmail のラベルが1つにつながった名前のフォルダ（「アーカイブ済み,重要,開封済み」など。ラベルを分けずに取り込んだもの）を整理する。
+   * 名前をラベルに分け直して、取り込みと同じ置き場所（ラベルのフォルダ・受信トレイ・アーカイブなど）にメールを移し、
    * 未読・スターの印を付け直して、空になったフォルダを消す。整理したフォルダの数と、移したメールの数を返す。
    */
   def tidyGmailFolders(userId: UUID): IO[TidyGmailDto] =
@@ -359,7 +363,7 @@ final class Importer(mail: MailStore,
     }
   }
 
-  /** host の IP のうち、つないでよいもの（OUTBOUND_ALLOW_PRIVATE なら内部も可）。内部のアドレスが1つでも混ざっていれば Left。 */
+  /** host の IP のうち、つないでよいもの（OUTBOUND_ALLOW_PRIVATE なら社内のネットワークも可）。許されないアドレスが1つでも混ざっていれば Left。 */
   private def resolve(host: String): Either[String, InetAddress] = {
     val ips = scala.util.Try(InetAddress.getByName(host)).toOption.filter(_ =>
       host.headOption.exists(c => c.isDigit || c == '[')
@@ -367,7 +371,7 @@ final class Importer(mail: MailStore,
       case Nil => dns.addresses(host).toOption.getOrElse(Nil)
       case l => l
     }
-    NetGuard.pick(host, ips, NetGuard.Policy.of(cfg.outboundAllowPrivate)).left.map {
+    NetGuard.pick(host, ips, policy).left.map {
       case _: NetGuard.Rejected.Unresolvable => s"$host の IP アドレスが見つかりません"
       case _ => s"$host は内部のアドレスを指しているため、つなげません"
     }

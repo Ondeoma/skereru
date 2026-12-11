@@ -30,7 +30,12 @@ case class State(from: RV[String],
                  el: ElementRef[dom.HTMLElement] = ElementRef(),
                  editor: RV[Option[EditorHandle]] = RV(None),
                  full: RV[Boolean] = RV(false),
-                 picker: RV[Boolean] = RV(false))
+                 picker: RV[Boolean] = RV(false),
+                 // AI（skakapo）で下書き: 要点の欄を開いているか・要点・作っている途中か
+                 assist: RV[Boolean] = RV(false),
+                 instruction: RV[String] = RV(""),
+                 drafting: RV[Boolean] = RV(false),
+                 assistEl: ElementRef[dom.HTMLTextAreaElement] = ElementRef())
 
 def initState(props: Props) = {
   val i = props.draft.init
@@ -175,6 +180,46 @@ def skawauLink(s: State, items: List[SkawauItemDto]): Unit = if (items.nonEmpty)
   }
 def pickers(s: State) = s.picker.mapC(o => if (o) List(true) else Nil)
 
+/** AI で下書き: 要点の欄を開く・閉じる. */
+def toggleAssist(s: State): Unit = {
+  s.assist := !s.assist.v
+  if (s.assist.v) dom.window.setTimeout(() => s.assistEl.foreach(_.focus()), 0)
+}
+
+/**
+ * 要点から本文の下書きを作り、自分が書く部分（署名・引用より前）に入れる. いまの本文があれば、それを生かして書き直させる.
+ * 返信なら、サーバーがスレッドを読んで材料にする.
+ */
+def makeDraft(s: State, props: Props): Unit =
+  if (s.instruction.v.trim.isEmpty) Dialog.alert("どんな内容にするか、要点を入力してください")
+  else if (!s.drafting.v) s.editor.v.foreach { e =>
+    val i = props.draft.init
+    def list(v: String) = if (v.trim.isEmpty) Nil else List(v.trim)
+    s.drafting := true
+    val r = DraftAssistReq(s.instruction.v.trim, i.inReplyTo, s.subject.v, list(s.to.v), s.from.v, e.ownText())
+    Api.post[DraftAssistDto]("/api/integrations/skakapo/draft", r.asJson).onComplete { res =>
+      s.drafting := false
+      res match {
+        case Success(d) =>
+          e.replaceOwn(d.text)
+          s.dirty := true
+          s.assist := false
+          s.instruction := ""
+          Toasts.show("下書きを入れました。読んで直してから送ってください（元に戻すときは Ctrl+Z）")
+        case Failure(err) => Toasts.error(err)
+      }
+    }
+  }
+
+/** 要点の欄で Ctrl+Enter（⌘+Enter）なら作る（送信のショートカットにはしない）. Esc で閉じる. */
+def assistKey(s: State, props: Props, e: dom.Event): Unit = {
+  val k = e.asInstanceOf[dom.KeyboardEvent]
+  if ((k.ctrlKey || k.metaKey) && k.key == "Enter") { k.preventDefault(); k.stopPropagation(); makeDraft(s, props) }
+  else if (k.key == "Escape") { k.stopPropagation(); s.assist := false }
+}
+
+def draftLabel(s: State) = s.drafting.mapC(b => if (b) "作っています…" else "下書きを作る")
+
 def removeUpload(s: State, u: UploadDto): Unit = { s.uploads := s.uploads.v.filterNot(_.id == u.id); s.dirty := true }
 
 /** 宛先の欄の入力（最後の宛先で候補を出す）. */
@@ -255,11 +300,21 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
       </div>
       <p v-if="uploadingNow(s)" class="muted small note">アップロード中…</p>
     </div>
+    <div v-if="s.assist" class="assist">
+      <textarea ref="s.assistEl" v-model="s.instruction" rows="3" maxlength="2000" :disabled="s.drafting" @keydown="assistKey(s, props, event)"
+        placeholder="どんな内容にするか、要点を書いてください（例: 了解しました。来週火曜の午後で調整します）"></textarea>
+      <div class="assist-foot">
+        <span class="muted small grow">AI が本文を書きます。いまの本文があれば、それを生かして書き直します。</span>
+        <button class="ghost small" :disabled="s.drafting" @click="s.assist := false">閉じる</button>
+        <button class="primary small" :disabled="s.drafting" title="下書きを作る（Ctrl+Enter）" @click="makeDraft(s, props)">{{ draftLabel(s) }}</button>
+      </div>
+    </div>
     <SkawauPicker v-for="_ in pickers(s)" :onClose="_ => s.picker := false" :onAttach="(l: List[SkawauItemDto]) => skawauAttach(s, l)" :onLink="(l: List[SkawauItemDto]) => skawauLink(s, l)" />
     <div class="foot">
       <button class="primary send" :disabled="s.sending" title="送信（送ったあと、少しの間は取り消せます）" @click="send(s, props)">{{ sendLabel(s) }}</button>
       <button class="ghost" :disabled="s.sending" title="日時を指定して送信" @click="sendLater(s, props)">⏰</button>
       <label class="btn ghost" title="ファイルを添付（画像でないファイルは、本文にドロップしても添付できます）">📎<input type="file" multiple class="hidden" @change="attach(s, event)"></label>
+      <button v-if="Store.skakapoReady" class="ghost" title="AI で下書き（要点から本文を作る）" @click="toggleAssist(s)">✨</button>
       <button v-if="Store.skawauReady" class="ghost" :title='AppNames.of("skawau").mapC(n => n + " のファイルを添付する・リンクを入れる")' @click="s.picker := true">☁️</button>
       <span class="grow"></span>
       <button class="ghost" title="下書きを保存" @click="saveDraft(s, props, false)">💾</button>
@@ -290,6 +345,9 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
 .note { margin: .3rem 0; }
 .files { display: flex; flex-wrap: wrap; gap: .4rem; padding: .4rem 0; }
 .file { font-size: .82rem; border: 1px solid var(--line); border-radius: 6px; padding: .15rem .3rem .15rem .5rem; display: inline-flex; align-items: center; gap: .3rem; }
+.assist { margin: 0 .9rem; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--side); display: flex; flex-direction: column; gap: .4rem; }
+.assist textarea { width: 100%; resize: vertical; min-height: 3.5em; font: inherit; }
+.assist-foot { display: flex; align-items: center; gap: .4rem; }
 .foot { display: flex; align-items: center; gap: .3rem; padding: .6rem .9rem; }
 .send { border-radius: 18px; padding: .5rem 1.4rem; font-weight: 600; }
 @media (max-width: 720px) {

@@ -69,6 +69,11 @@ object ApiCatalog {
     Endpoint("POST", "/api/integrations/skawau/links", "skawau のファイル・フォルダの URL {ids}"),
     Endpoint(
       "POST",
+      "/api/integrations/skakapo/draft",
+      "skakapo（AI）で本文の下書きを作る {instruction, inReplyTo?, subject, to, from, draft}（費用は skakapo の自分のクレジット）"
+    ),
+    Endpoint(
+      "POST",
       "/api/integrations/skawau/save",
       "メールの添付を skawau に保存 {messageId, parts（空ならすべて）, folderId?（省くと「メールの添付」）}"
     ),

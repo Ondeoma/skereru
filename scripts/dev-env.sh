@@ -15,3 +15,5 @@ export OAUTH_CLIENTS='[{"id":"skakapo","secret":"skakapo-dev-secret-0123456789",
 export STUI_URL=http://localhost:5178 STUI_INTERNAL_URL=http://localhost:8098 STUI_CLIENT_ID=skereru STUI_CLIENT_SECRET=skereru-dev-secret-0123456789
 # skawau（ファイル共有）: 添付を skawau から付ける・skawau に保存する（skawau の OAUTH_CLIENTS に skereru を登録してある）
 export SKAWAU_URL=http://localhost:8092 SKAWAU_CLIENT_ID=skereru SKAWAU_CLIENT_SECRET=skereru-dev-secret-0123456789
+# skakapo（AI）: メールの作成で、要点から本文の下書きを作る（skakapo の OAUTH_CLIENTS に skereru を登録してある. 画面は :5199、サーバーから呼ぶのは :8120）
+export SKAKAPO_URL=http://localhost:5199 SKAKAPO_INTERNAL_URL=http://localhost:8120 SKAKAPO_CLIENT_ID=skereru SKAKAPO_CLIENT_SECRET=skereru-dev-secret-0123456789

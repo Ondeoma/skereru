@@ -345,7 +345,7 @@ def exportUrl(s: State) = s.exportBox.mapC(b => "/api/export" + (if (b.isEmpty) 
 
 def dropClass(s: State) = s.dropping.mapC(d => if (d) "dropzone on" else "dropzone")
 
-// ---------------------------------------------------------------- 連携（stui・skawau）
+// ---------------------------------------------------------------- 連携（stui・skawau・skakapo）
 
 def stuiAbout: String = {
   val n = AppNames.nameOf("stui")
@@ -354,6 +354,10 @@ def stuiAbout: String = {
 def skawauAbout: String = {
   val n = AppNames.nameOf("skawau")
   s"連携すると、メールを書くときに $n のファイルを添付したりリンクを入れたりでき、受け取ったメールの添付を $n に保存できます（振り分けの規則の「添付を skawau に保存」で自動でも）。"
+}
+def skakapoAbout: String = {
+  val n = AppNames.nameOf("skakapo")
+  s"連携すると、メールを書くときに、要点（「了解。来週火曜の午後で」など）から本文の下書きを AI に作らせられます。返信なら、そのスレッドのメールも材料として AI に渡します。費用は $n のあなたのクレジットに数えます。"
 }
 
 // ---------------------------------------------------------------- 連携（skuaka）
@@ -649,6 +653,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
       <LinkPanel provider="stui" kind="チャット" :about="stuiAbout" env="STUI_URL・STUI_CLIENT_ID・STUI_CLIENT_SECRET" />
       <NotifyTargets :onChange="(l: List[NotifyTargetDto]) => s.targets := l" />
       <LinkPanel provider="skawau" kind="ファイル共有" :about="skawauAbout" env="SKAWAU_URL・SKAWAU_CLIENT_ID・SKAWAU_CLIENT_SECRET" :onStatus="(l: LinkStatusDto) => Store.skawau := Some(l)" />
+      <LinkPanel provider="skakapo" kind="AI" :about="skakapoAbout" env="SKAKAPO_URL・SKAKAPO_CLIENT_ID・SKAKAPO_CLIENT_SECRET" :onStatus="(l: LinkStatusDto) => Store.skakapo := Some(l)" />
       <section class="panel">
         <h2>{{ AppNames.of("skuaka") }}（カレンダー）</h2>
         <p class="muted small">会議の招待のメールにある「カレンダーに追加」で、予定を {{ AppNames.of("skuaka") }} のカレンダーに足せるようにします。</p>

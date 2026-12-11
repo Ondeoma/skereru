@@ -11,7 +11,7 @@ import skereru.shared.*
 import java.util.UUID
 
 /**
- * 兄弟のサービス（stui・skawau）との OAuth 連携（クライアントの側. 認可コード + PKCE）の手続き.
+ * 兄弟のサービス（stui・skawau・skakapo）との OAuth 連携（クライアントの側. 認可コード + PKCE）の手続き.
  * 相手の OAUTH_CLIENTS に skereru を登録する（redirectUri は {PUBLIC_URL}/api/integrations/{サービス}/callback）.
  * 連携の始まり（connect）と戻り（callback）は画面からの移動（GET）なので、Cookie のセッションだけで受ける.
  * links は設定されたサービス（設定されていないサービスは、状態だけ「設定なし」で返す）.
@@ -91,5 +91,5 @@ final class LinkRoutes(links: Map[String, LinkClient],
 }
 
 object LinkRoutes {
-  val Providers: Set[String] = Set("stui", "skawau")
+  val Providers: Set[String] = Set("stui", "skawau", "skakapo")
 }

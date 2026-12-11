@@ -44,7 +44,8 @@ trait ApiTestEnv extends CatsEffectSuite {
                        skawauSvc: SkawauService,
                        tokens: sbirds.links.IntegrationTokenStore,
                        box: SecretBox,
-                       mailSvc: MailService)
+                       mailSvc: MailService,
+                       skakapo: FakeSkakapo)
 
   private val envFixture = ResourceSuiteLocalFixture(
     "env",
@@ -110,11 +111,26 @@ trait ApiTestEnv extends CatsEffectSuite {
           box
         )
         val skawauSvc = new SkawauService(skawauLink, mailSvc, new SkawauSaveStore(xa), cfg.maxUploadBytes)
+        val skakapo = new FakeSkakapo
+        val skakapoLink = new sbirds.links.LinkClient(
+          sbirds.links.LinkConfig(
+            "skakapo",
+            FakeSkakapo.Url,
+            FakeSkakapo.Url,
+            "skereru",
+            "skereru-secret-0123456789",
+            "compose"
+          ),
+          org.http4s.client.Client.fromHttpApp(skakapo.app),
+          tokens,
+          box
+        )
         val rest = new AuthRoutes(None, users, adminSvc, sess, cfg, mcfg).routes <+>
           new OAuthRoutes(new OAuthStore(xa), users, sess, cfg).routes <+>
           new MeRoutes(users, domains, mail, queue, sess, mcfg, notifyStore).routes <+>
           new SkawauRoutes(Some(skawauSvc), sess).routes <+>
-          new LinkRoutes(Map("skawau" -> skawauLink), cfg.publicUrl, sess).routes <+>
+          new SkakapoRoutes(Some(new DraftAssistService(skakapoLink, mailSvc)), sess).routes <+>
+          new LinkRoutes(Map("skawau" -> skawauLink, "skakapo" -> skakapoLink), cfg.publicUrl, sess).routes <+>
           new NotifyRoutes(notifier, None, sess).routes <+>
           new MailRoutes(mailSvc, mail, schedules, sess, cfg, changes).routes <+>
           new AdminRoutes(adminSvc, users, domains, mail, queue, delivery, new DmarcStore(xa), sess).routes
@@ -128,7 +144,8 @@ trait ApiTestEnv extends CatsEffectSuite {
           skawauSvc,
           tokens,
           box,
-          mailSvc
+          mailSvc,
+          skakapo
         )
       }
     }

@@ -30,6 +30,27 @@ const COMMANDS = {
   },
 }
 
+// 自分が書く部分（署名・引用・転送の見出しより前）の範囲。返信の引用は「見出しの段落 + blockquote」、署名は「-- 」で始まる段落
+function ownRange(doc) {
+  let to = 0
+  let stop = false
+  doc.forEach((node, offset, index) => {
+    if (stop) return
+    const next = index + 1 < doc.childCount ? doc.child(index + 1) : null
+    const t = node.textContent
+    if (node.type.name === 'blockquote' || t.startsWith('--') || (next && next.type.name === 'blockquote')) {
+      stop = true
+      return
+    }
+    to = offset + node.nodeSize
+  })
+  return { from: 0, to }
+}
+
+// 文字列を段落の並びにする（空の行は空の段落）
+const paragraphs = (text) =>
+  text.split('\n').map((l) => ({ type: 'paragraph', content: l ? [{ type: 'text', text: l }] : [] }))
+
 // 本文に入れられる画像の種類（サーバーが本文の途中に表示するものと同じ）
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 export const isInlineImage = (f) => IMAGE_TYPES.includes(f.type)
@@ -68,6 +89,18 @@ export function createEditor(el, opts) {
     // テキストの本文（段落・改行・引用・箇条書きを保つ）
     getText: () => editor.getText({ blockSeparator: '\n' }),
     isEmpty: () => editor.isEmpty,
+    // 自分が書く部分（署名・引用より前）の文字列
+    ownText: () => {
+      const r = ownRange(editor.state.doc)
+      return editor.state.doc.textBetween(r.from, r.to, '\n').trim()
+    },
+    // 自分が書く部分を text に置き換える（署名・引用との間に空の段落を1つ置く）
+    replaceOwn: (text) => {
+      const doc = editor.state.doc
+      const r = ownRange(doc)
+      const rest = r.to < doc.content.size
+      editor.chain().focus().insertContentAt(r, paragraphs(text).concat(rest ? [{ type: 'paragraph' }] : [])).run()
+    },
     focus: () => { editor.commands.focus('start') },
     destroy: () => { editor.destroy() },
   }

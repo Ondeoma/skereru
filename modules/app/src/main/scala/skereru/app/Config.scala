@@ -106,6 +106,8 @@ object Config {
       stui <- sbirds.links.LinkConfig.fromEnv("STUI", "stui", "read write")
       // skawau との連携（SKAWAU_URL・SKAWAU_CLIENT_ID・SKAWAU_CLIENT_SECRET。サーバーから呼ぶ URL は SKAWAU_INTERNAL_URL）
       skawau <- sbirds.links.LinkConfig.fromEnv("SKAWAU", "skawau", "read write")
+      // skakapo（AI）との連携。要点から本文の下書きを作る（SKAKAPO_URL・SKAKAPO_CLIENT_ID・SKAKAPO_CLIENT_SECRET・SKAKAPO_INTERNAL_URL）
+      skakapo <- sbirds.links.LinkConfig.fromEnv("SKAKAPO", "skakapo", "compose")
       // 利用者が決めた通知先（受信 Webhook・Webhook）へは、外のアドレスだけに送る。内部の相手は許可リストで許す（stui は自動で足す）
       notifyPolicy <- sbirds.net.NetGuard.Policy.allowList(
         list("NOTIFY_ALLOW_INTERNAL") ++ List("STUI_URL", "STUI_INTERNAL_URL").flatMap(opt).flatMap(hostOf)
@@ -200,6 +202,7 @@ object Config {
         skuakaUrl = skuaka,
         stui = stui,
         skawau = skawau,
+        skakapo = skakapo,
         notifyPolicy = notifyPolicy,
         nodeId = opt("NODE_ID").getOrElse(InetAddress.getLocalHost.getHostName + "-" +
           java.util.UUID.randomUUID().toString.take(8))

@@ -28,6 +28,8 @@
    受信 Webhook・Webhook の通知先は、連携しなくても使える（内部の宛先へは `NOTIFY_ALLOW_INTERNAL` で許したときだけ送る）。
 10. （任意）ファイル共有の skawau と連携するときは、skawau の `OAUTH_CLIENTS` に skereru を登録し（`redirectUri` は `https://<PUBLIC_URL>/api/integrations/skawau/callback`、`scopes` は `["read","write"]`）、
    skereru に `SKAWAU_URL`・`SKAWAU_CLIENT_ID`・`SKAWAU_CLIENT_SECRET` を設定する。利用者は「設定 → 連携」で skawau と連携する。
+11. （任意）AI の skakapo で本文の下書きを作るときは、skakapo の `OAUTH_CLIENTS` に skereru を登録し（`redirectUri` は `https://<PUBLIC_URL>/api/integrations/skakapo/callback`、`scopes` は `["compose"]`）、
+   skereru に `SKAKAPO_URL`・`SKAKAPO_CLIENT_ID`・`SKAKAPO_CLIENT_SECRET` を設定する。利用者は「設定 → 連携」で skakapo と連携する。
 
 ### 本番の前に確かめること（セキュリティ）
 

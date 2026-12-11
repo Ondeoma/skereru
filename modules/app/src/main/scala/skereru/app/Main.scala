@@ -47,6 +47,8 @@ final case class AppConfig(
   stui: Option[sbirds.links.LinkConfig] = None,
   /** 兄弟のファイル共有（skawau）との OAuth 連携。添付を skawau から付ける・skawau に保存する。 */
   skawau: Option[sbirds.links.LinkConfig] = None,
+  /** 兄弟の AI のエージェント（skakapo）との OAuth 連携。要点から本文の下書きを作る。 */
+  skakapo: Option[sbirds.links.LinkConfig] = None,
   /** 利用者が決めた通知先（受信 Webhook・Webhook）へ送ってよい宛先（NOTIFY_ALLOW_INTERNAL）。 */
   notifyPolicy: sbirds.net.NetGuard.Policy = sbirds.net.NetGuard.Policy.publicOnly)
 
@@ -151,6 +153,7 @@ object Main extends IOApp.Simple {
         tokens = new sbirds.links.IntegrationTokenStore(xa)
         stuiLink = cfg.stui.map(c => new sbirds.links.LinkClient(c, http, tokens, box))
         skawauLink = cfg.skawau.map(c => new sbirds.links.LinkClient(c, http, tokens, box))
+        skakapoLink = cfg.skakapo.map(c => new sbirds.links.LinkClient(c, http, tokens, box))
         stui = stuiLink.map(new sbirds.links.StuiClient(_))
         notifier = new NotifyService(notifyStore, stui, hookHttp, cfg.notifyPolicy, box, cfg.api.publicUrl)
         // skawau（ファイル共有）: 添付を skawau から付ける・skawau に保存する（規則の「添付を skawau に保存」は保存待ちに積む）
@@ -206,8 +209,9 @@ object Main extends IOApp.Simple {
             new PushRoutes(pushStore, push, sess).routes <+>
             new NotifyRoutes(notifier, stui, sess).routes <+>
             new SkawauRoutes(skawau, sess).routes <+>
+            new SkakapoRoutes(skakapoLink.map(new DraftAssistService(_, mailSvc)), sess).routes <+>
             new LinkRoutes(
-              (stuiLink.map("stui" -> _) ++ skawauLink.map("skawau" -> _)).toMap,
+              (stuiLink.map("stui" -> _) ++ skawauLink.map("skawau" -> _) ++ skakapoLink.map("skakapo" -> _)).toMap,
               cfg.api.publicUrl,
               sess,
               (p, uid) => if p == "skawau" then skawau.flatTraverse(_.lastFailure(uid)) else IO.pure(None)

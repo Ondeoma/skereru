@@ -34,6 +34,9 @@ skereru は、SMTP・IMAP・POP3 を備えたメールサーバーです。Gmail
 - **ファイル共有（skawau）との連携**: メールを書くとき skawau のファイルを選んで添付する・リンクを入れる。
   受け取った・送ったメールの添付を skawau に保存する（保存先のフォルダを選べる。既定は「メールの添付」。同じ名前は名前を変えて両方残す）。
   振り分けの規則の処理「添付を skawau に保存」で自動でも保存する
+- **AI（skakapo）との連携**: メールを書くとき、要点（「了解。来週火曜の午後で」など）から本文の下書きを AI に作らせる（作成画面の ✨。AI のサービスは skakapo）。
+  返信なら、そのスレッドのメール（返信するメールまで。引用の行は除く）も材料に送る。いまの本文があれば、それを生かして書き直す。
+  下書きは署名・引用より前に入れ、送る前に読んで直せる（Ctrl+Z で元に戻せる）。費用は skakapo のその人のクレジットに数える
 - **API・AI**: REST API、MCP（`search_messages`・`get_message`・`get_thread`・`send_message`・`update_messages`・`list_mailboxes`・`call_api` など）
 - **冗長化**: アプリはステートレスで複数ノードで動く（送信待ちは SKIP LOCKED で分担、定期処理はリースで1ノードだけ）。
   PostgreSQL は Patroni、メッセージの本体は PostgreSQL か S3 互換ストレージ。HAProxy は PROXY プロトコルで本当の接続元を渡す
@@ -148,6 +151,7 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `SKUAKA_URL` | 兄弟のカレンダー skuaka の URL（`https://`）。設定すると、会議の招待を skuaka に追加できる（利用者は設定の「連携」で skuaka の API トークンを入れる） |
 | `STUI_URL`・`STUI_CLIENT_ID`・`STUI_CLIENT_SECRET` | 兄弟のチャット stui との連携（3つとも設定したときだけ）。利用者は設定の「連携」で stui と連携し、受信の通知を stui の DM・チャンネルに送れる。stui の `OAUTH_CLIENTS` に skereru を登録する（`redirectUri` は `{PUBLIC_URL}/api/integrations/stui/callback`、`scopes` は `["read","write"]`）。`STUI_INTERNAL_URL` はサーバーから呼ぶ URL（省けば `STUI_URL`） |
 | `SKAWAU_URL`・`SKAWAU_CLIENT_ID`・`SKAWAU_CLIENT_SECRET` | 兄弟のファイル共有 skawau との連携（3つとも設定したときだけ）。利用者は設定の「連携」で skawau と連携し、skawau のファイルを添付する・リンクを入れる・添付を skawau に保存する。skawau の `OAUTH_CLIENTS` に skereru を登録する（`redirectUri` は `{PUBLIC_URL}/api/integrations/skawau/callback`、`scopes` は `["read","write"]`）。`SKAWAU_INTERNAL_URL` はサーバーから呼ぶ URL（省けば `SKAWAU_URL`） |
+| `SKAKAPO_URL`・`SKAKAPO_CLIENT_ID`・`SKAKAPO_CLIENT_SECRET` | 兄弟の AI のエージェント skakapo との連携（3つとも設定したときだけ）。利用者は設定の「連携」で skakapo と連携し、メールの作成で要点から本文の下書きを作る。skakapo の `OAUTH_CLIENTS` に skereru を登録する（`redirectUri` は `{PUBLIC_URL}/api/integrations/skakapo/callback`、`scopes` は `["compose"]`）。`SKAKAPO_INTERNAL_URL` はサーバーから呼ぶ URL（省けば `SKAKAPO_URL`） |
 | `NOTIFY_ALLOW_INTERNAL` | 利用者が決めた通知先（受信 Webhook・Webhook）のうち、内部のアドレスでも送ってよい相手（カンマ区切りの CIDR・IP・ホスト名）。既定は外のアドレスだけ。`STUI_URL`・`STUI_INTERNAL_URL` のホストは自動で許す |
 | `OAUTH_CLIENTS` | skereru を OAuth（認可コード + PKCE）で使う外部のサービス（skakapo など）。JSON の配列: `[{"id":"skakapo","secret":"…（16文字以上）","redirectUri":"https://…/api/connections/callback","name":"skakapo","scopes":["read","write","send"]}]`。`scopes` はそのクライアントが求めてよい範囲（read・write・send。省くと read だけ）。入口は `/oauth/authorize`・`/oauth/token`（クライアントの認証は Basic。アクセストークンは1時間で、refresh_token で更新）・`/oauth/revoke`。利用者は設定の「APIキー・MCP」の「連携しているサービス」で確認・取り消しができる |
 | `DEV_LOGIN` / `ALLOW_PLAIN_AUTH` | 開発用のログイン・暗号化されていない接続での認証（開発用。本番では使わない） |

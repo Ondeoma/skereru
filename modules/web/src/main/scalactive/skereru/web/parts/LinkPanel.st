@@ -5,8 +5,8 @@ import skereru.shared.*
 
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
-// 兄弟のサービス（stui・skawau）との OAuth 連携の状態と、連携する・解除するボタン. 設定の「連携」に置く.
-// provider: サービス（stui・skawau）. kind: 何のサービスか（チャット・ファイル共有）. about: 連携すると何ができるか.
+// 兄弟のサービス（stui・skawau・skakapo）との OAuth 連携の状態と、連携する・解除するボタン. 設定の「連携」に置く.
+// provider: サービス（stui・skawau・skakapo）. kind: 何のサービスか（チャット・ファイル共有・AI）. about: 連携すると何ができるか.
 // onStatus: 状態を読んだとき・変わったとき.
 case class Props(provider: String, kind: String, about: String, env: String, onStatus: LinkStatusDto => Unit = _ => ())
 

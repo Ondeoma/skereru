@@ -732,3 +732,19 @@ final case class OAuthGrantDto(clientId: String,
                                createdAt: Timestamp,
                                lastUsedAt: Option[Timestamp])
   derives Encoder.AsObject, Decoder
+
+// ------------------------------------------------------------------ skakapo（AI）との連携: 本文の下書き
+
+/**
+ * 要点から本文の下書きを作る. instruction は利用者が書いた要点（「了解。来週火曜の午後で」など）.
+ * inReplyTo は返信するメール（サーバーがスレッドを読んで材料にする. 新しいメールなら None）. draft はいまの本文（引用・署名より前. 空でよい）.
+ */
+final case class DraftAssistReq(instruction: String,
+                                inReplyTo: Option[UUID],
+                                subject: String,
+                                to: List[String],
+                                from: String,
+                                draft: String) derives Encoder.AsObject, Decoder
+
+/** 下書き（本文だけ）. */
+final case class DraftAssistDto(text: String) derives Encoder.AsObject, Decoder

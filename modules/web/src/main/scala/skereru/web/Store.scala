@@ -83,8 +83,19 @@ object Store {
 
   /** skawau（ファイル共有）との連携の状態（作成の画面・スレッドの画面で「skawau から」「skawau に保存」を出すか）. */
   val skawau: RV[Option[LinkStatusDto]] = RV(None)
-  def loadSkawau(): Unit = Api.get[LinkStatusDto]("/api/integrations/skawau").foreach(l => skawau := Some(l))
-  def skawauReady = skawau.mapC(_.exists(l => l.configured && l.connected))
+  def skawauReady = ready(skawau)
+
+  /** skakapo（AI）との連携の状態（作成の画面で「AI で下書き」を出すか）. */
+  val skakapo: RV[Option[LinkStatusDto]] = RV(None)
+  def skakapoReady = ready(skakapo)
+
+  /** 作成の画面などで使う連携の状態を読む. */
+  def loadLinks(): Unit =
+    List("skawau" -> skawau, "skakapo" -> skakapo).foreach((p, rv) =>
+      Api.get[LinkStatusDto](s"/api/integrations/$p").foreach(l => rv := Some(l))
+    )
+
+  private def ready(rv: RV[Option[LinkStatusDto]]) = rv.mapC(_.exists(l => l.configured && l.connected))
 
   /** 何かを変えた直後（一覧・件数を取り直す）. */
   def changed(): Unit = { loadMailboxes(); tick := tick.v + 1 }

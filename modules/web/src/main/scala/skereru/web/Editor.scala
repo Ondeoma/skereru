@@ -23,6 +23,8 @@ private trait Tiptap extends js.Object {
   def getHTML(): String = js.native
   def getText(): String = js.native
   def isEmpty: Boolean = js.native
+  def ownText(): String = js.native
+  def replaceOwn(text: String): Unit = js.native
   def focus(): Unit = js.native
   def destroy(): Unit = js.native
 }
@@ -34,6 +36,12 @@ final class EditorHandle private[web] (t: Tiptap, wrap: dom.Element) {
   /** テキストの本文（段落・改行・引用・箇条書きを保つ）. */
   def getText(): String = t.getText().replace(' ', ' ')
   def isEmpty(): Boolean = t.isEmpty
+
+  /** 自分が書く部分（署名・引用・転送の見出しより前）の文字列. */
+  def ownText(): String = t.ownText().replace(' ', ' ')
+
+  /** 自分が書く部分を text に置き換える（署名・引用は残す）. */
+  def replaceOwn(text: String): Unit = t.replaceOwn(text)
   def focus(): Unit = t.focus()
 
   /** カーソルの位置にリンクを入れる（text を href のリンクにする）. */

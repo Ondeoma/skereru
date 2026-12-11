@@ -108,6 +108,13 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case SkawauFolderNotAllowed extends ErrorCode("SKERERU-4306", 400, "フォルダは添付できません。リンクを入れてください")
   case SkawauNoAttachments extends ErrorCode("SKERERU-4307", 400, "保存する添付ファイルがありません")
   case SkawauTooMany extends ErrorCode("SKERERU-4308", 400, "一度に扱えるファイルが多すぎます")
+  case SkakapoNotConfigured
+    extends ErrorCode("SKERERU-4401", 400, "このサーバーでは、AI による下書きを使えません（管理者が AI のサービスとの連携を設定していません）")
+  case SkakapoNotConnected extends ErrorCode("SKERERU-4402", 400, "AI で下書きを作るには、設定の「連携」で AI のサービスと連携してください")
+  case SkakapoRequestFailed extends ErrorCode("SKERERU-4403", 502, "AI で下書きを作れませんでした。少し待ってからやり直してください")
+  case SkakapoCreditExhausted extends ErrorCode("SKERERU-4404", 402, "今月の AI のクレジットを使い切りました")
+  case DraftInstructionRequired extends ErrorCode("SKERERU-4405", 400, "どんな内容にするか、要点を入力してください")
+  case DraftInputTooLong extends ErrorCode("SKERERU-4406", 400, "要点か本文が長すぎます")
   case ImportAlreadyRunning extends ErrorCode("SKERERU-5001", 409, "ほかの取り込みが進行中です。終わるか、取り消してから始めてください")
   case ImportFileNameMissing extends ErrorCode("SKERERU-5002", 400, "ファイル名がありません")
   case ImportNotFound extends ErrorCode("SKERERU-5003", 404, "取り込みが見つかりません")

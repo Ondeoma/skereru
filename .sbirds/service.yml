@@ -6,5 +6,6 @@ links:                  # 連携して使う相手（相手も入れたときだ
   skawau: {scopes: [read, write]}
   stui: {scopes: [read, write]}
   skuaka: {via: url}  # URL だけを渡す
+  skakapo: {scopes: [compose]}  # メールの作成で、要点から本文の下書きを作らせる（SKAKAPO_URL・_CLIENT_ID・_CLIENT_SECRET）
 secrets:                # サービス固有の秘密の値と、その作り方（token・base64-32・input・optional）
   RELAY_PASSWORD: optional

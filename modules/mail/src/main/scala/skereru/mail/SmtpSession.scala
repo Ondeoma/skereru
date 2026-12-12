@@ -175,7 +175,11 @@ final class SmtpSession(conn: Conn,
     if helo.isEmpty then err("503 5.5.1 EHLO/HELO first")
     else if mailFrom.isDefined then err("503 5.5.1 Nested MAIL command")
     else if mode == SmtpMode.Submission && user.isEmpty then err("530 5.7.0 Authentication required")
-    else
+    else if user.exists(u => !b.run(auth.usable(u.id))) then {
+      // 認証したあとに無効にされた・IdP で止めた人は、つないだままでも送らせない
+      reply("421 4.7.0 Account disabled, closing connection")
+      throw new java.io.EOFException()
+    } else
       pathArg(arg, "FROM:") match {
         case None => err("501 5.5.4 Syntax: MAIL FROM:<address>")
         case Some((addr, params)) =>

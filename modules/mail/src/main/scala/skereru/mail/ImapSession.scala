@@ -24,6 +24,8 @@ final class ImapSession(conn: Conn,
                         log: String => Unit) {
 
   private var user: Option[User] = None
+  // 利用者がまだ使えるかを最後に確かめた時刻（ミリ秒）
+  private var checkedAt = 0L
   private var sel: Option[Selected] = None
   private var open = true
   private val SystemFlags = List(Flag.Answered, Flag.Flagged, Flag.Deleted, Flag.Seen, Flag.Draft)
@@ -64,18 +66,20 @@ final class ImapSession(conn: Conn,
           case Some(Right(bytes)) =>
             val r = new ImapReader(bytes)
             var tag = "*"
-            try {
-              tag = r.tag()
-              r.sp()
-              val cmd = r.atom().toUpperCase
-              handle(tag, cmd, r)
-            } catch {
-              case e: ImapSyntax => out(s"$tag BAD ${e.getMessage}")
-              case e: java.io.IOException => throw e
-              case e: Throwable =>
-                log(s"[imap] ${user.map(_.id).getOrElse("-")}: $e")
-                out(s"$tag NO [SERVERBUG] internal error")
-            }
+            if !stillUsable() then bye()
+            else
+              try {
+                tag = r.tag()
+                r.sp()
+                val cmd = r.atom().toUpperCase
+                handle(tag, cmd, r)
+              } catch {
+                case e: ImapSyntax => out(s"$tag BAD ${e.getMessage}")
+                case e: java.io.IOException => throw e
+                case e: Throwable =>
+                  log(s"[imap] ${user.map(_.id).getOrElse("-")}: $e")
+                  out(s"$tag NO [SERVERBUG] internal error")
+              }
         }
       finally { DataBudget.release(borrowed); borrowed = 0 }
       conn.setTimeout(if user.isDefined then 30 * 60 * 1000 else 60_000)
@@ -123,6 +127,20 @@ final class ImapSession(conn: Conn,
     }
     Some(Right(outBuf.toByteArray))
   }
+
+  /**
+   * ログインしている人がまだ使えるか（管理者が無効にした・IdP で止めた人は false）. userRecheckMs ごとに DB で確かめ直す
+   * （アプリパスワードを確かめるのはログインのときだけなので、つないだまま・IDLE のままの接続をここで切る）.
+   */
+  private def stillUsable(): Boolean = user match {
+    case None => true
+    case Some(u) =>
+      val now = System.currentTimeMillis()
+      if now - checkedAt < cfg.userRecheckMs then true
+      else { checkedAt = now; b.run(auth.usable(u.id)) }
+  }
+
+  private def bye(): Unit = { out("* BYE Account disabled"); open = false }
 
   private def needAuth(tag: String)(f: User => Unit): Unit = user match {
     case None => out(s"$tag BAD Please log in first")
@@ -216,6 +234,7 @@ final class ImapSession(conn: Conn,
       b.run(auth.login(login, pass, conn.clientIp, "imap")) match {
         case Right(u) =>
           user = Some(u)
+          checkedAt = System.currentTimeMillis()
           conn.deadline = Long.MaxValue
           b.run(mail.ensureDefaults(u.id))
           out(s"$tag OK [CAPABILITY $capabilities] Logged in")
@@ -481,8 +500,9 @@ final class ImapSession(conn: Conn,
         }
       catch {
         case _: java.net.SocketTimeoutException =>
-          poll(expunges = true)
-          if System.currentTimeMillis() - started > 29 * 60 * 1000 then {
+          if !stillUsable() then { bye(); waiting = false }
+          else poll(expunges = true)
+          if open && System.currentTimeMillis() - started > 29 * 60 * 1000 then {
             out("* BYE IDLE timed out"); open = false; waiting = false
           }
       }

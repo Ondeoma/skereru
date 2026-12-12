@@ -65,7 +65,9 @@ class MailSpec extends CatsEffectSuite {
           pop3Port = Some(freePort()),
           pop3sPort = Some(freePort()),
           dnsServers = Nil,
-          maxMessageBytes = 5 * 1024 * 1024
+          maxMessageBytes = 5 * 1024 * 1024,
+          // つないだままの IMAP で、利用者がまだ使えるかを毎回確かめる（IdP で止めた試験のため）
+          userRecheckMs = 0
         )
         log = (s: String) => println(s)
         tls = Some(new TlsHolder(None, None, "mx.test.local", log))
@@ -613,6 +615,46 @@ class MailSpec extends CatsEffectSuite {
       _ = assertEquals(rep.map(r => (r.total, r.passing, r.policy)), Some((7L, 5L, "quarantine")))
       rows <- e.dmarc.rows(rep.get.id)
       _ = assertEquals(rows.map(_.map(_.sourceIp).sorted), Some(List("192.0.2.1", "198.51.100.7")))
+    } yield ()
+  }
+
+  withEnv("IdP で止めた人: つないだままの IMAP を切り、IMAP・SMTP にログインさせない. 届いたメールは受け取る. 戻すと使える") { e =>
+    for {
+      d <- e.domains.domainByName(e.domain).map(_.get)
+      name = s"dave-${UUID.randomUUID().toString.take(8)}"
+      uid <- e.users.devUser(name, None, false).map(_.id)
+      addr = s"$name@${e.domain}"
+      _ <- e.domains.createAddressIO(addr, d.id, Some(uid), Nil, true, true)
+      _ <- e.mail.ensureDefaults(uid)
+      (shown, prefix) = AppPasswords.generate()
+      _ <- e.users.createAppPassword(uid, "test", AppPasswords.hash(shown), prefix)
+      dave = (uid, addr, shown)
+      // ログインしたまま止められたら、次のコマンドで切る
+      _ <- IO.blocking(rawImaps(e) {
+        (send, until) =>
+          {
+            send(s"""a1 LOGIN "$addr" "$shown"""")
+            val r1 = until("a1"); assert(r1 != null && r1.startsWith("a1 OK"), r1)
+            e.users.idpRevoke(s"dev:$name", "disabled").unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+            send("a2 NOOP")
+            val r2 = until("a2"); assert(r2 != null && r2.startsWith("* BYE"), r2)
+          }
+      })
+      // 新しいログイン（IMAP・SMTP の送信）は断る
+      _ <-
+        imap(e, dave)(_ => ()).attempt.map(r => assert(r.left.exists(_.isInstanceOf[AuthenticationFailedException]), r))
+      _ <- send(e, "smtps", dave, List(e.bob._2), "止めた人から", "x").attempt.map(r => assert(r.isLeft, "送れない"))
+      // 届いたメールは受け取って保存する（IdP で戻せば読める）
+      _ <- send(e, "smtps", e.alice, List(addr), "止めた人へ", "届く")
+      _ <- count(e, uid, e.mail.special(uid, SpecialUse.Inbox)).map(assertEquals(_, 1))
+      // 戻すと、同じアプリパスワードで読める
+      _ <- e.users.idpRestore(s"dev:$name")
+      n <- imap(e, dave) { st =>
+        val inbox = st.getFolder("INBOX"); inbox.open(Folder.READ_ONLY)
+        try inbox.getMessageCount
+        finally inbox.close(false)
+      }
+      _ = assertEquals(n, 1)
     } yield ()
   }
 }

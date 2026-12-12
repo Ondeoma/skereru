@@ -596,7 +596,7 @@ final class MailService(mail: MailStore,
   def sendDue: IO[Unit] =
     schedules.claimDue().flatMap(_.traverse_ { d =>
       users.find(d.userId).flatMap {
-        case Some(u) if !u.disabled =>
+        case Some(u) if u.usable =>
           send(AuthSession(u, Nil, isAdmin = false), d.req, d.ip.getOrElse("-")).attempt.flatMap {
             case Right(Right(_)) => schedules.finish(d.id, None)
             case Right(Left(f)) => schedules.finish(d.id, Some(f.message))

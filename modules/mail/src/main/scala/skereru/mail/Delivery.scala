@@ -228,7 +228,10 @@ final class Delivery(mail: MailStore,
           case None => IO.pure(Left("ユーザーがいません"))
           case Some(user) if user.disabled => IO.pure(Left("無効なユーザー"))
           case Some(_) if used + raw.length > quota => IO.pure(Left("容量の上限を超えています"))
-          case Some(_) =>
+          // IdP（sruru）で止めた人の宛先も、受け取って保存する（外の差出人に止めたことを知らせない. IdP で戻せば読める）.
+          // ただし、本人の代わりに外へ動くもの（転送・自動返信・プッシュ通知・stui や Webhook への通知・skawau への保存）はしない
+          case Some(user) =>
+            val acting = !user.idpRevoked
             val listed = (l: List[String]) => MailSettingsDto.listed(l, from)
             val blocked = listed(settings.blockSenders)
             // 許可する差出人は、From のドメインが認証されたときだけ効かせる（From を書き換えただけのなりすましを通さない）
@@ -269,18 +272,19 @@ final class Delivery(mail: MailStore,
               _ <- notify(uid)
               // 受信トレイに入った（迷惑メール・既読にする規則のものを除く）新着は、プッシュ通知で知らせる
               inboxNew = !silent && !o.markRead && box2.exists(_.specialUse.contains(SpecialUse.Inbox))
-              _ <- IO.whenA(inboxNew)(
+              _ <- IO.whenA(inboxNew && acting)(
                 onInboxMail(uid, m.id, root).handleErrorWith(e =>
                   Log.report(ErrorCode.NewMailHookFailed, e.toString, e)
                 ).start.void
               )
               // stui・Webhook への通知（受信トレイの新着と、規則で「通知先に知らせる」を選んだもの）と、規則の「添付を skawau に保存」
-              _ <- IO.whenA(!silent && !o.trash && (inboxNew || o.notifyTargets.nonEmpty || o.saveAttachments))(
+              _ <- IO.whenA(acting && !silent && !o.trash &&
+                (inboxNew || o.notifyTargets.nonEmpty || o.saveAttachments))(
                 onMailStored(uid, m.id, root, box2.fold("")(_.name), inboxNew, o).handleErrorWith(e =>
                   Log.report(ErrorCode.NewMailHookFailed, e.toString, e)
                 ).start.void
               )
-              _ <- IO.whenA(o.forwards.nonEmpty && !silent)(ruleForward(
+              _ <- IO.whenA(acting && o.forwards.nonEmpty && !silent)(ruleForward(
                 uid,
                 mailFrom,
                 o.forwards,
@@ -294,7 +298,7 @@ final class Delivery(mail: MailStore,
                   OrgDomain.of(m.group(1)) == OrgDomain.of(Address.domainOf(mailFrom))
                 )
               )
-              _ <- IO.whenA(!silent && authOk && settings.vacation.enabled)(vacation(
+              _ <- IO.whenA(acting && !silent && authOk && settings.vacation.enabled)(vacation(
                 uid,
                 settings,
                 root,

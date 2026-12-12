@@ -56,6 +56,8 @@ final case class MailConfig(
   trashRetentionDays: Int = 30,
   zone: ZoneId = ZoneId.of("Asia/Tokyo"),
   imapIdlePollMs: Int = 2000,
+  /** つないだままの IMAP のセッションで、利用者がまだ使えるか（無効にした・IdP で止めた）を確かめ直す間隔（ミリ秒）。 */
+  userRecheckMs: Int = 60_000,
   version: String = "0.1.0") {
 
   /** 外への接続（送信の MX・取り込みの IMAP）で、つないでよいアドレス。 */

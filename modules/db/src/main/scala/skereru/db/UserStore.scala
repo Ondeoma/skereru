@@ -18,13 +18,15 @@ import java.util.UUID
 final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   private val cols = fr"u.id, u.oidc_sub, u.name, u.email," ++ AvatarStore.url("u") ++
-    fr", u.is_admin, u.disabled, u.timezone, u.quota_bytes, u.used_bytes, u.created_at, u.last_login_at"
+    fr", u.is_admin, u.disabled, u.timezone, u.quota_bytes, u.used_bytes, u.created_at, u.last_login_at," ++
+    fr"u.idp_revoked_at is not null"
 
   // ---------------------------------------------------------------- ユーザー
 
   /** IdP でログインした人のユーザー。sub が一致する人、なければ管理者が先に作った（email が一致する未結び付けの）ユーザー、なければ新規。 */
   /** email は IdP が確かめたもの（emailVerified）だけを渡すこと。管理者が作ったユーザーへの結び付けに使う。 */
   /** エージェント専用アカウントの sub（`agent:`）ではログインさせない。 */
+  /** IdP で止めた印は外す（IdP がログインを許した＝使ってよいと判断したため。管理者の disabled は変えない）。 */
   def login(sub: String,
             name: String,
             email: Option[String],
@@ -37,7 +39,8 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
           bySub <- (fr"select" ++ cols ++ fr"from app_user u where u.oidc_sub = $sub").query[User].option
           res <- bySub match {
             case Some(u) =>
-              sql"""update app_user set name = $name, email = $email, avatar_url = $avatar, last_login_at = now() where id = ${u.id}""".update.run *>
+              sql"""update app_user set name = $name, email = $email, avatar_url = $avatar, last_login_at = now(),
+                     idp_revoked_at = null, idp_revoked_reason = null where id = ${u.id}""".update.run *>
                 findC(u.id)
             case None =>
               email.traverse(e =>
@@ -173,9 +176,10 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
     sql"insert into session (token_hash, user_id, expires_at, ip, user_agent, id_token) values ($hash, $userId, $expires, $ip, ${ua.map(_.take(300))}, $idToken)".update.run.void
   )
 
-  /** 有効なセッションのユーザー（無効にされたユーザーは除く）。 */
+  /** 有効なセッションのユーザー（無効にされた・IdP で止めたユーザーは除く）。 */
   def findSession(hash: Array[Byte], now: Instant): IO[Option[(User, List[String])]] = tx((fr"select" ++ cols ++
-    fr"from session s join app_user u on u.id = s.user_id where s.token_hash = $hash and s.expires_at > $now and not u.disabled").query[
+    fr"from session s join app_user u on u.id = s.user_id where s.token_hash = $hash and s.expires_at > $now and" ++
+    UserStore.usable).query[
     User
   ].option.flatMap(_.traverse(u => groups(u.id).map(u -> _))))
 
@@ -217,10 +221,10 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
   def deleteAppPassword(userId: UUID, id: UUID): IO[Int] =
     tx(sql"delete from app_password where id = $id and user_id = $userId".update.run)
 
-  /** アプリパスワードで認証する（ユーザー名はそのユーザーのアドレスのどれか）。 */
+  /** アプリパスワードで認証する（ユーザー名はそのユーザーのアドレスのどれか。無効にされた・IdP で止めたユーザーは断る）。 */
   def checkAppPassword(login: String, hash: Array[Byte], ip: String): IO[Option[(User, UUID)]] = tx(
     (fr"select" ++ cols ++ fr""", p.id from app_password p join app_user u on u.id = p.user_id
-          where p.token_hash = $hash and not u.disabled
+          where p.token_hash = $hash and""" ++ UserStore.usable ++ fr"""
             and (exists (select 1 from address a where a.user_id = u.id and a.address = ${login.toLowerCase.trim}) or lower(coalesce(u.email, '')) = ${login.toLowerCase.trim})""")
       .query[(User, UUID)].option.flatTap(_.traverse_((_, pid) =>
         sql"update app_password set last_used_at = now(), last_used_ip = $ip where id = $pid and (last_used_at is null or last_used_at < now() - interval '1 minute' or last_used_ip is distinct from $ip)".update.run
@@ -249,7 +253,7 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def findApiKey(hash: Array[Byte], now: Instant): IO[Option[(User, List[String], UUID, List[String])]] = tx(
     (fr"select" ++ cols ++ fr""", k.id, k.scopes from api_key k join app_user u on u.id = k.user_id
-          where k.key_hash = $hash and not u.disabled and (k.expires_at is null or k.expires_at > $now)""")
+          where k.key_hash = $hash and (k.expires_at is null or k.expires_at > $now) and""" ++ UserStore.usable)
       .query[(User, UUID, List[String])].option.flatMap(_.traverse {
         (u, kid, scopes) =>
           // 最終利用日時は1分に1回だけ書く
@@ -257,6 +261,28 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
             groups(u.id).map(gs => (u, gs, kid, scopes))
       })
   )
+
+  /** まだ使えるか（無効にされていない・IdP で止めていない）。つないだままの IMAP・SMTP・変更の通知で確かめ直す。 */
+  def usable(id: UUID): IO[Boolean] =
+    tx((fr"select true from app_user u where u.id = $id and" ++ UserStore.usable).query[Boolean].option)
+      .map(_.isDefined)
+
+  // ---------------------------------------------------------------- IdP（sruru）で止める・戻す
+
+  /** IdP で止める・戻す SQL（sbirds-lib の IdpRevokeSql。sub の列は oidc_sub）。 */
+  private val idp = IdpRevokeSql(sub = "oidc_sub")
+
+  /**
+   * IdP で止める: 印を付け（付いていれば時刻はそのまま）、画面のセッションを消す。
+   * アプリパスワード・APIキー・連携のトークンは消さず、使うたびに印を見て断る（IdP で戻せば、そのまま使える）。
+   */
+  def idpRevoke(sub: String, reason: String): IO[Option[IdpRevokeSql.Revoked]] = tx(idp.revoke(sub, reason))
+
+  /** IdP で戻す: IdP で止めた印だけを外す（管理者が付けた disabled は変えない）。印を外した人の ID を返す。 */
+  def idpRestore(sub: String): IO[Option[UUID]] = tx(idp.restore(sub))
+
+  /** IdP と照らし合わせる sub（止めた人も含める。開発用のログイン・エージェント専用アカウント・まだ結び付いていない人は除く）。 */
+  def oidcSubs: IO[List[String]] = tx(idp.subs(List(IdpRevokeSql.DevPrefix, AgentAccounts.Prefix)))
 
   // ---------------------------------------------------------------- 総当たり対策
 
@@ -374,6 +400,12 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def deleteContact(userId: UUID, address: String): IO[Int] =
     tx(sql"delete from contact where user_id = $userId and address = ${address.trim.toLowerCase}".update.run)
+}
+
+object UserStore {
+
+  /** 使える利用者の条件（別名 u の app_user）。管理者が無効にしていない・IdP で止めていない。 */
+  private[db] val usable: Fragment = fr"not u.disabled and u.idp_revoked_at is null"
 }
 
 /** LIKE の特殊文字のエスケープ。 */

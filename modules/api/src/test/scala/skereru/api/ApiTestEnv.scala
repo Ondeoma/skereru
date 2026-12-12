@@ -45,7 +45,8 @@ trait ApiTestEnv extends CatsEffectSuite {
                        tokens: sbirds.links.IntegrationTokenStore,
                        box: SecretBox,
                        mailSvc: MailService,
-                       skakapo: FakeSkakapo)
+                       skakapo: FakeSkakapo,
+                       xa: doobie.Transactor[IO])
 
   private val envFixture = ResourceSuiteLocalFixture(
     "env",
@@ -71,7 +72,7 @@ trait ApiTestEnv extends CatsEffectSuite {
         val box = SecretBox(secret)
         val dns = new JndiDns(Nil, 1000)
         val blobs = new PgBlobs(mail, new BlobCrypto(secret, true), new BlobCache(1024 * 1024))
-        val changes = new ChangeHub(mail, topic)
+        val changes = new ChangeHub(mail, topic, users.usable)
         val delivery = new Delivery(
           mail,
           domains,
@@ -145,7 +146,8 @@ trait ApiTestEnv extends CatsEffectSuite {
           tokens,
           box,
           mailSvc,
-          skakapo
+          skakapo,
+          xa
         )
       }
     }

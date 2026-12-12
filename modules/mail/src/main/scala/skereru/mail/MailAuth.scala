@@ -56,6 +56,9 @@ final class MailAuth(users: UserStore) {
           }
     }
   }
+
+  /** つないだままの人がまだ使えるか（管理者が無効にした・IdP で止めた人は false）。IMAP・SMTP のセッションで確かめ直す。 */
+  def usable(userId: java.util.UUID): IO[Boolean] = users.usable(userId)
 }
 
 object MailAuth {

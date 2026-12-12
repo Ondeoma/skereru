@@ -8,7 +8,17 @@ import doobie.implicits.*
 import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
-import sbirds.http.{BodyLimit, Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders, Spa}
+import sbirds.http.{
+  BodyLimit,
+  Errors,
+  Health,
+  RateLimit,
+  RateLimitConfig,
+  SecurityHeaders,
+  Spa,
+  UserEventRoutes,
+  UserReconciler
+}
 import sbirds.observe.Log
 import skereru.core.ErrorCode
 import skereru.api.*
@@ -91,6 +101,15 @@ object Main extends IOApp.Simple {
           case None => Resource.pure[IO, Blobs](new PgBlobs(mail, crypto, cache))
         }
         oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
+        // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）.
+        // 知らせの署名・照らし合わせの問い合わせには sbirds-lib の OidcClient を使う（ログインは skereru.auth.OidcClient のまま）
+        idpOidc <- Resource.eval(cfg.oidc.traverse(c =>
+          sbirds.auth.OidcClient.create(
+            sbirds.auth.OidcConfig(c.issuer, c.clientId, c.clientSecret, c.redirectUri),
+            http
+          )
+        ))
+        idpEvents = new IdpUserEvents(users)
         tls <- Resource.eval(IO.blocking(new TlsHolder(
           cfg.tlsCert.map(Paths.get(_)),
           cfg.tlsKey.map(Paths.get(_)),
@@ -99,7 +118,7 @@ object Main extends IOApp.Simple {
         )))
         topic <- Resource.eval(fs2.concurrent.Topic[IO, java.util.UUID])
         dns = new JndiDns(cfg.mail.dnsServers)
-        changes = new ChangeHub(mail, topic)
+        changes = new ChangeHub(mail, topic, users.usable)
         spam = new SpamFilter(dns, queue, cfg.mail, log)
         delivery = new Delivery(
           mail,
@@ -163,6 +182,7 @@ object Main extends IOApp.Simple {
             skawau.traverse_(_.enqueue(uid, id)).whenA(o.saveAttachments)
         _ <- MailServers.start(MailServers.Deps(cfg.mail, Some(tls), delivery, mailAuth, mail, blobs, queue, dns, log))
         loops = List[IO[Unit]](
+          UserReconciler.optional(idpOidc, http, lock, idpEvents)(users.oidcSubs),
           worker.loop,
           worker.expireLoop,
           // stui・Webhook への通知の送信待ち（SKIP LOCKED で分担する）
@@ -216,7 +236,8 @@ object Main extends IOApp.Simple {
               sess,
               (p, uid) => if p == "skawau" then skawau.flatTraverse(_.lastFailure(uid)) else IO.pure(None)
             ).routes
-        app = rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl, cfg.api.version).routes
+        app = UserEventRoutes.optional(idpOidc, idpEvents) <+> rest <+>
+          new McpRoutes(rest, sess, cfg.api.publicUrl, cfg.api.version).routes
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
         pages = cfg.staticDir.fold(app)(d =>
           app <+> Spa.routes(
@@ -274,7 +295,10 @@ object Main extends IOApp.Simple {
     def q(sqlText: doobie.Fragment): IO[Long] = sqlText.query[Long].unique.transact(xa)
     val quota = cfg.mail.defaultQuotaBytes
     List(
-      Metrics.gauge("skereru.users.total", "有効なユーザーの数")(q(sql"select count(*) from app_user where not disabled")),
+      Metrics.gauge(
+        "skereru.users.total",
+        "有効なユーザーの数"
+      )(q(sql"select count(*) from app_user where not disabled and idp_revoked_at is null")),
       Metrics.gauge(
         "skereru.users.active_24h",
         "24時間以内に画面にログインしたユーザーの数"

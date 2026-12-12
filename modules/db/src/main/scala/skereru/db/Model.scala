@@ -16,7 +16,13 @@ final case class User(id: UUID,
                       quotaBytes: Option[Long],
                       usedBytes: Long,
                       createdAt: Instant,
-                      lastLoginAt: Option[Instant])
+                      lastLoginAt: Option[Instant],
+                      /** IdP（sruru）で止めた（idp_revoked_at がある）. 管理者が付ける disabled とは別. */
+                      idpRevoked: Boolean = false) {
+
+  /** 使える（管理者が無効にしていない・IdP で止めていない）. */
+  def usable: Boolean = !disabled && !idpRevoked
+}
 
 final case class Domain(id: UUID,
                         name: String,

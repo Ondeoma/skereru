@@ -8,8 +8,14 @@ import skereru.db.*
 
 import scala.concurrent.duration.*
 
-/** 変更の通知。同じノードの配送はすぐに、ほかのノードの変更は数秒ごとの確認で知らせる。 */
-final class ChangeHub(mail: MailStore, topic: fs2.concurrent.Topic[IO, java.util.UUID]) {
+/**
+ * 変更の通知。同じノードの配送はすぐに、ほかのノードの変更は数秒ごとの確認で知らせる。
+ * usable は利用者がまだ使えるか（無効にした・IdP で止めた人は false）。recheck ごとに確かめ、使えなくなったら通知を閉じる。
+ */
+final class ChangeHub(mail: MailStore,
+                      topic: fs2.concurrent.Topic[IO, java.util.UUID],
+                      usable: UUID => IO[Boolean],
+                      recheck: FiniteDuration = 1.minute) {
   def publish(userId: java.util.UUID): IO[Unit] = topic.publish1(userId).void
 
   /** 1人が同時に開ける通知の数（つなぐたびに数秒ごとの DB の問い合わせが増えるので、上限を付ける）。 */
@@ -31,6 +37,8 @@ final class ChangeHub(mail: MailStore, topic: fs2.concurrent.Topic[IO, java.util
     )
     // 切断に気付くのは書き込みに失敗したときなので、短めの間隔で送る（閉じた接続の数をすぐに戻す）
     val keepAlive = Stream.awakeEvery[IO](10.seconds).as(": ping\n\n")
-    Stream.emit("retry: 5000\n\n") ++ tokens.mergeHaltBoth(keepAlive)
+    // 開いたままの通知も、使えなくなった人のものは閉じる（画面のセッション・トークンを確かめるのは開くときだけなので）
+    val gone = Stream.awakeEvery[IO](recheck).evalMap(_ => usable(userId).map(!_))
+    (Stream.emit("retry: 5000\n\n") ++ tokens.mergeHaltBoth(keepAlive)).interruptWhen(gone)
   }
 }

@@ -255,7 +255,7 @@ def stat(s: State, f: StatsDto => String) = s.stats.mapC(_.map(f).getOrElse("…
           <thead><tr><th>名前</th><th>アドレス</th><th>容量</th><th>管理者</th><th>無効</th><th>最終ログイン</th><th></th></tr></thead>
           <tbody>
             <tr v-for="u in s.users" :key="u.id">
-              <td><b>{{ u.name }}</b><div class="muted small">{{ u.email.getOrElse("") }}{{ if (u.linked) "" else "（未ログイン）" }}</div></td>
+              <td><b>{{ u.name }}</b> <span v-if="u.idpRevoked" class="badge" title="IdP（sruru）で使えなくなったため止めています。IdP で戻すと自動で戻ります">IdP で停止中</span><div class="muted small">{{ u.email.getOrElse("") }}{{ if (u.linked) "" else "（未ログイン）" }}</div></td>
               <td class="small">{{ u.addresses.mkString(", ") }}</td>
               <td class="small nowrap"><button class="ghost small" @click="quota(s, u)">{{ usage(u) }}</button></td>
               <td><input type="checkbox" :checked="u.isAdmin" @change="patchUser(s, u, UpdateUserReq(None, Some(Dom.checked(event)), None, None))"></td>

@@ -239,7 +239,8 @@ final class AdminService(xa: Transactor[IO],
         u.usedBytes,
         u.quotaBytes.getOrElse(mcfg.defaultQuotaBytes),
         u.lastLoginAt,
-        u.createdAt
+        u.createdAt,
+        u.idpRevoked
       )
     }
 

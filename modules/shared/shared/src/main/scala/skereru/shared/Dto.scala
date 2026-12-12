@@ -524,7 +524,10 @@ final case class AdminUserDto(id: UUID,
                               usedBytes: Long,
                               quotaBytes: Long,
                               lastLoginAt: Option[Timestamp],
-                              createdAt: Timestamp) derives Encoder.AsObject, Decoder
+                              createdAt: Timestamp,
+                              /** IdP（sruru）で止めている（管理者の「無効」とは別. IdP で戻すと自動で戻る）. */
+                              idpRevoked: Boolean = false)
+  derives Encoder.AsObject, Decoder
 
 /** メールのユーザーを作る（IdP のメールアドレス email で最初にログインした人に結び付く）. */
 final case class CreateUserReq(name: String, address: String, email: Option[String], quotaMb: Option[Int])

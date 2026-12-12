@@ -44,7 +44,7 @@ final class OAuthStore(xa: Transactor[IO]) extends sbirds.oauth.OAuthCodeStore(x
   /**
    * refresh token で新しいアクセストークンを発行する。refresh token も新しくする（前のものは使えなくなる）。
    * scopes は今の許可のスコープを受け取り、発行するスコープを返す（クライアントの設定が狭まったときに絞る）。
-   * 期限の切れたアクセストークンはここで消す。無効にされたユーザーの許可は使えない。
+   * 期限の切れたアクセストークンはここで消す。無効にされた・IdP で止めたユーザーの許可は使えない。
    */
   def refresh(clientId: String,
               oldHash: Array[Byte],
@@ -54,7 +54,8 @@ final class OAuthStore(xa: Transactor[IO]) extends sbirds.oauth.OAuthCodeStore(x
               keyHash: Array[Byte],
               expires: Instant)(scopes: List[String] => List[String]): IO[Option[OAuthGrant]] = tx(
     sql"""select g.id, g.user_id, g.client_id, g.scopes from oauth_grant g join app_user u on u.id = g.user_id
-          where g.refresh_hash = $oldHash and g.client_id = $clientId and not u.disabled for update of g""".query[
+          where g.refresh_hash = $oldHash and g.client_id = $clientId and not u.disabled and u.idp_revoked_at is null
+          for update of g""".query[
       OAuthGrant
     ].option.flatMap(_.traverse { g =>
       val sc = scopes(g.scopes)

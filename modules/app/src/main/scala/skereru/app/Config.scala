@@ -89,12 +89,7 @@ object Config {
           opt("RELAY_PASSWORD")
         )
       )
-      clamav <- opt("CLAMAV").traverse(v =>
-        v.split(':') match {
-          case Array(h, p) if p.toIntOption.isDefined => Right((h, p.toInt))
-          case _ => Left("CLAMAV は host:port で指定してください")
-        }
-      )
+      clamav <- sbirds.storage.ScanConfig.fromEnv(opt, sbirds.storage.OnScanFail.Allow)
       skuaka <- opt("SKUAKA_URL").traverse(u =>
         Either.cond(
           u.startsWith("https://") || (devLogin && u.startsWith("http://")),

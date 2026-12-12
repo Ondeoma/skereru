@@ -36,7 +36,8 @@ final case class MailConfig(
   protectedDomains: Set[String] = Set.empty,
   greylist: Boolean = false,
   greylistDelaySecs: Int = 60,
-  clamav: Option[(String, Int)] = None,
+  /** ClamAV（CLAMAV・CLAMAV_MAX_MB）。メールでは clamd につながらなくても受け取る（CLAMAV_ON_FAIL は見ない）。 */
+  clamav: Option[sbirds.storage.ScanConfig] = None,
   relay: Option[RelayConfig] = None,
   /** 平文の接続での認証を許す（開発用。本番では false）。 */
   allowPlainAuth: Boolean = false,

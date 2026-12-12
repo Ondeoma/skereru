@@ -17,7 +17,7 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
   private val spf = new Spf(dns)
   private val dkim = new Dkim(dns)
   private val dmarc = new Dmarc(dns)
-  private val clam = cfg.clamav.map((h, p) => new ClamAv(h, p))
+  private val clam = cfg.clamav.map(sbirds.storage.ClamdScanner(_))
 
   /** 差出人のドメインの SPF が pass か（グレイリストの鍵に使う）。 */
   def spfPasses(ip: InetAddress, mailFrom: String, helo: String): IO[Boolean] =
@@ -50,9 +50,13 @@ final class SpamFilter(dns: JndiDns, queue: QueueStore, cfg: MailConfig, log: St
       }
     val rdnsIO = IO.blocking(dns.verifiedReverse(ip))
     val blIO = IO.blocking(if ip.isLoopbackAddress || ip.isSiteLocalAddress then Nil else dns.dnsbl(ip, cfg.dnsblZones))
-    val virusIO = IO.blocking(clam.flatMap(c =>
-      scala.util.Try(c.scan(raw)).fold(e => { log(s"[spam] clamd: $e"); None }, identity)
-    ))
+    val virusIO: IO[Option[String]] = clam.fold(IO.pure(None))(c =>
+      c.scan(raw).map {
+        case sbirds.storage.ScanResult.Infected(name) => Some(name)
+        case sbirds.storage.ScanResult.Skipped(reason) => log(s"[spam] clamd: 調べませんでした（$reason）"); None
+        case sbirds.storage.ScanResult.Clean => None
+      }.handleError(e => { log(s"[spam] clamd: $e"); None })
+    )
     val uriblIO =
       if cfg.uriblZones.isEmpty then IO.pure(Nil)
       else

@@ -134,6 +134,7 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `PROTECTED_DOMAINS` | よく似たドメインで狙われやすいドメイン（取引先・銀行など。カンマ区切り）。このサーバーのドメインと、宛先の人が送ったことのある相手のドメインは自動で守る |
 | `DNS_CHECK_SERVERS` | 管理画面の「DNS の設定」で今の値を確かめる DNS サーバー（カンマ区切り）。既定は公開のリゾルバー（1.1.1.1・8.8.8.8）で、`system` なら OS の設定を使う |
 | `CLAMAV` / `GREYLIST` | ClamAV（`host:port`）・グレイリスト（`true`） |
+| `CLAMAV_MAX_MB` | ClamAV で調べるメッセージの大きさの上限（既定 100。clamd の `StreamMaxLength` 以下）。clamd につながらないときは調べずに受け取る |
 | `GREYLIST_DELAY` | グレイリストで、初めての送り手からの再送を受け付けるまでの秒数（既定 60） |
 | `RELAY_HOST` / `RELAY_PORT` / `RELAY_TLS` / `RELAY_USER` / `RELAY_PASSWORD` | 外への送信を中継するサーバー（未設定なら MX へ直接） |
 | `OUTBOUND_VERIFY_TLS` / `OUTBOUND_REQUIRE_TLS` | 外への送信で相手の証明書を確かめる・TLS を必須にする |

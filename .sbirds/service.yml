@@ -1,5 +1,6 @@
 # sbirds-deploy が読む、組み合わせのための宣言（書き方は sbirds-deploy の README）
 needs: [postgres, pgroonga, s3]
+wants: [clamav]
 ha: true                # 複数台で動かせる（scripts/ha-up.sh で確かめている）
 expose: [25/tcp, 465/tcp, 587/tcp, 993/tcp, 995/tcp]
 links:                  # 連携して使う相手（相手も入れたときだけ張る）

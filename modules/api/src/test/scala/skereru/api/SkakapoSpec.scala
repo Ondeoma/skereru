@@ -27,7 +27,11 @@ class SkakapoSpec extends ApiTestEnv {
       _ = assertEquals(str(ng._2, "code"), "SKERERU-4402")
 
       // 連携した
-      _ <- e.tokens.saveToken(uid, "skakapo", e.box.encrypt("skakapo-token"))
+      _ <- e.tokens.saveToken(
+        uid,
+        "skakapo",
+        e.box.encrypt("skakapo-token", sbirds.links.LinkClient.tokenContext(uid, "skakapo"))
+      )
       // 要点が空なら、skakapo に送らずに断る
       empty <- call(e, who, Method.POST, "/api/integrations/skakapo/draft", req("  ", None, addr))
       _ = assertEquals(str(empty._2, "code"), "SKERERU-4405")
@@ -63,7 +67,11 @@ class SkakapoSpec extends ApiTestEnv {
       _ = assertEquals(str(nc._2, "code"), "SKERERU-4404")
 
       // トークンが失効していたら、連携を外す
-      _ <- e.tokens.saveToken(uid, "skakapo", e.box.encrypt("old-token"))
+      _ <- e.tokens.saveToken(
+        uid,
+        "skakapo",
+        e.box.encrypt("old-token", sbirds.links.LinkClient.tokenContext(uid, "skakapo"))
+      )
       ex <- call(e, who, Method.POST, "/api/integrations/skakapo/draft", req("了解", None, addr))
       _ = assertEquals(str(ex._2, "code"), "SKERERU-4402")
       st <- call(e, who, Method.GET, "/api/integrations/skakapo").map(_._2)

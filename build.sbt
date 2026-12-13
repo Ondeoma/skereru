@@ -20,7 +20,7 @@ val otelInstV = "2.33.1-alpha"
 lazy val sbirdsLib = sys.env
   .get("SBIRDS_LIB")
   .map(p => file(p).getCanonicalFile.toURI)
-  .getOrElse(uri("https://github.com/Ondeoma/sbirds-lib.git#v0.5.24"))
+  .getOrElse(uri("https://github.com/Ondeoma/sbirds-lib.git#v0.5.25"))
 lazy val libSharedJVM = ProjectRef(sbirdsLib, "sharedJVM")
 lazy val libSharedJS = ProjectRef(sbirdsLib, "sharedJS")
 lazy val libObserve = ProjectRef(sbirdsLib, "observe")
@@ -113,7 +113,7 @@ lazy val auth = (project in file("modules/auth"))
 
 // メッセージの本体の保存先（PostgreSQL または S3 互換ストレージ）
 lazy val storage = (project in file("modules/storage"))
-  .dependsOn(db, libStorage)
+  .dependsOn(db, auth, libStorage)
   .settings(commonTest)
 
 // メールのプロトコル（SMTP・IMAP・POP3）、配送、迷惑メールのフィルタ

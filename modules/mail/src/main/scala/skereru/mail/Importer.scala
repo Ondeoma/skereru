@@ -231,12 +231,15 @@ final class Importer(mail: MailStore,
       IO.blocking(withStore(s)(_ => ())).attempt.flatMap {
         case Left(e) => IO.pure(Left(s"ログインできませんでした: ${Importer.reason(e)}"))
         case Right(_) =>
+          // 取り込みの ID を先に決める（接続情報の暗号化の文脈に使う）
+          val id = UUID.randomUUID()
           store.create(
             userId,
             "imap",
             s"${s.user} (${s.host})",
-            Some(box.encrypt(s.asJson.noSpaces)),
-            "queued"
+            Some(box.encrypt(s.asJson.noSpaces, skereru.auth.SecretContext.importJob(id))),
+            "queued",
+            id
           ).map(_.left.map(_.message))
       }
     }
@@ -245,7 +248,10 @@ final class Importer(mail: MailStore,
   /** 待っている IMAP の取り込みを1つ引き受けて、最後まで進める（定期処理から呼ぶ）。 */
   def runNext(node: String): IO[Unit] =
     store.claimImap(node).flatMap(_.traverse_ { job =>
-      (IO(box.decrypt(job.secret).toRight(new IllegalStateException("接続情報を読めません")).flatMap(decode[ImapSource](_)).fold(
+      (IO(box.decrypt(
+        job.secret,
+        skereru.auth.SecretContext.importJob(job.id)
+      ).toRight(new IllegalStateException("接続情報を読めません")).flatMap(decode[ImapSource](_)).fold(
         throw _,
         identity
       )).flatMap(src => runImap(job, src)) *>

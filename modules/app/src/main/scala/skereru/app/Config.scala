@@ -6,6 +6,7 @@ import cats.effect.*
 import cats.syntax.all.*
 import skereru.api.*
 import skereru.auth.OidcConfig
+import sbirds.auth.SecretBox
 import skereru.core.SpamThresholds
 import skereru.mail.*
 import sbirds.storage.S3Config
@@ -70,10 +71,9 @@ object Config {
         case _ => Left("OIDC_ISSUER・OIDC_CLIENT_ID・OIDC_CLIENT_SECRET を設定してください（開発中は DEV_LOGIN=true で省略できます）")
       }
       secret <- opt("APP_SECRET") match {
-        case Some(s) if s.length >= 16 => Right(s)
-        case Some(_) => Left("APP_SECRET は16文字以上にしてください")
-        case None if devLogin => Right("skereru-development-secret")
-        case None => Left("APP_SECRET（16文字以上の秘密の値。全ノードで同じ値）を設定してください")
+        case Some(s) => SecretBox.checkSecret(s)
+        case None if devLogin => Right("skereru-development-secret-0123456789")
+        case None => Left(s"APP_SECRET（${SecretBox.MinSecretLength} 文字以上の秘密の値。全ノードで同じ値）を設定してください")
       }
       proxies <- cidrs("PROXY_PROTOCOL_FROM")
       trusted <- cidrs("TRUSTED_PROXIES").map(l =>
@@ -190,6 +190,7 @@ object Config {
           )
         ),
         appSecret = secret,
+        appSecretPrevious = SecretBox.previous(opt("APP_SECRET_PREVIOUS")),
         encryptAtRest = bool("ENCRYPT_AT_REST", true),
         tlsCert = opt("TLS_CERT"),
         tlsKey = opt("TLS_KEY"),

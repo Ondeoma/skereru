@@ -22,12 +22,16 @@ final class ImportStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   private val cols = fr"id, kind, status, source, imported, skipped, failed, current, error, created_at, finished_at"
 
-  /** 進行中（queued・running）の取り込みは1人1つまで（同じメールボックスに同時に書き込ませない）。 */
+  /**
+   * 進行中（queued・running）の取り込みは1人1つまで（同じメールボックスに同時に書き込ませない）。
+   * id は、secret（暗号化した接続情報）があるときは、暗号化の文脈に使ったものを渡す。
+   */
   def create(userId: UUID,
              kind: String,
              source: String,
              secret: Option[String],
-             status: String): IO[Either[AppError, ImportJobDto]] = tx(
+             status: String,
+             id: UUID = UUID.randomUUID()): IO[Either[AppError, ImportJobDto]] = tx(
     // 画面が閉じられて止まったファイルの取り込み（2分以上進んでいない）は、ここで終わらせる（次の取り込みをふさがない）
     sql"""update import_job set status = 'failed', error = '画面が閉じられたため、途中で止まりました', finished_at = now()
           where user_id = $userId and kind = 'file' and status = 'running' and coalesce(heartbeat, created_at) < now() - interval '2 minutes'""".update.run *>
@@ -36,7 +40,7 @@ final class ImportStore(xa: Transactor[IO]) extends TxStore(xa) {
       ].unique.flatMap { n =>
         if n > 0 then fail(AppError(ErrorCode.ImportAlreadyRunning))
         else
-          (fr"insert into import_job (id, user_id, kind, status, source, secret) values (${UUID.randomUUID()}, $userId, $kind, $status, $source, $secret) returning" ++
+          (fr"insert into import_job (id, user_id, kind, status, source, secret) values ($id, $userId, $kind, $status, $source, $secret) returning" ++
             cols)
             .query[ImportJobDto].unique.map(Right(_))
       }

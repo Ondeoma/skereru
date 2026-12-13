@@ -132,8 +132,14 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 本体（blob）
 
   /** 本体を保存する（同じ内容は1つにまとめる。data が None なら外部のストレージに置いたもの）。 */
-  def putBlob(id: String, size: Long, data: Option[Array[Byte]]): IO[Unit] = tx(
-    sql"""insert into blob (id, size, data) values ($id, $size, $data) on conflict (id) do update set created_at = now()""".update.run.void
+  /**
+   * 本体を入れる. 同じ ID がすでにあれば、今の鍵で暗号化したものに置き換える（S3 に置くときは、外のストレージの中身と鍵を合わせる）.
+   * encKey・idKey は暗号化と ID に使った鍵の番号（blob_key. 暗号化しないときの encKey は None）.
+   */
+  def putBlob(id: String, size: Long, data: Option[Array[Byte]], encKey: Option[Int], idKey: Int): IO[Unit] = tx(
+    sql"""insert into blob (id, size, data, enc_key, id_key) values ($id, $size, $data, $encKey, $idKey)
+           on conflict (id) do update
+             set created_at = now(), data = excluded.data, enc_key = excluded.enc_key, id_key = excluded.id_key""".update.run.void
   )
 
   def blobData(id: String): IO[Option[Option[Array[Byte]]]] =

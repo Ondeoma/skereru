@@ -7,7 +7,7 @@ import sbirds.shared.AppError
 import cats.effect.*
 import doobie.Transactor
 import doobie.implicits.*
-import skereru.auth.SecretBox
+import skereru.auth.{SecretBox, SecretContext}
 import skereru.core.*
 import skereru.db.*
 import skereru.mail.{Delivery, JndiDns, MailConfig}
@@ -26,10 +26,11 @@ final class AdminService(xa: Transactor[IO],
                          mcfg: MailConfig,
                          cfg: ApiConfig) {
 
-  private def newKey(): (String, String, String) = {
+  /** DKIM の鍵を作る（秘密鍵はドメインの ID を文脈にして暗号化する）. */
+  private def newKey(domainId: UUID): (String, String, String) = {
     val (priv, pub) = Dkim.generate()
     val selector = "skr" + java.time.LocalDate.now(Op.zone(cfg.timezone)).toString.take(7).replace("-", "")
-    (selector, box.encrypt(java.util.Base64.getEncoder.encodeToString(priv)), pub)
+    (selector, box.encrypt(java.util.Base64.getEncoder.encodeToString(priv), SecretContext.domainDkim(domainId)), pub)
   }
 
   /** ドメイン名を正規化する（IDN は punycode に、小文字に）。 */
@@ -45,12 +46,13 @@ final class AdminService(xa: Transactor[IO],
     normalizeDomain(r.name) match {
       case Left(f) => IO.pure(Left(f))
       case Right(n) =>
-        val (sel, priv, pub) = newKey()
-        domains.createDomain(n, r.autoProvision, sel, priv, pub).flatTap(_ => delivery.refreshDomains)
+        val id = UUID.randomUUID()
+        val (sel, priv, pub) = newKey(id)
+        domains.createDomain(id, n, r.autoProvision, sel, priv, pub).flatTap(_ => delivery.refreshDomains)
     }
 
   def rotateDkim(id: UUID): IO[Int] = {
-    val (sel, priv, pub) = newKey()
+    val (sel, priv, pub) = newKey(id)
     domains.rotateDkim(id, sel, priv, pub)
   }
 

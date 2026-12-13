@@ -151,8 +151,20 @@ DMARC の fail は、ポリシーが reject でも拒否はせず点数にする
 - 通知先（`notify_target`）は利用者ごとに作る。種類は3つ:
   - `stui`: OAuth（認可コード + PKCE. `sbirds.links.LinkClient`）で連携した本人のトークン（APP_SECRET で暗号化して `integration_token` に保存）で、
     stui の `POST /api/apps/notify` を呼ぶ。チャンネルを選ばなければ、stui のボット（skereru）から本人への DM。
-  - `chat_hook`: stui・Slack・Mattermost の受信 Webhook に `{"text", "username"}` を送る。
+  - `chat_hook`: stui・Slack・Mattermost の受信 Webhook に `{"text", "username"}` を送る。URL が鍵なので暗号化して `url_enc` に持ち、
+    一覧・更新の応答ではホストと末尾 4 文字だけに伏せる（伏せたまま保存したら今の URL のまま）。
   - `webhook`: イベント `mail.received` の JSON を、`X-Skereru-Signature: sha256=…`（本文の HMAC-SHA256. 鍵は通知先ごとに作り、暗号化して保存）付きで送る。
+    署名の鍵は、作ったときの応答でだけ返す。
+- 秘密の値（連携のトークン・DKIM の秘密鍵・IMAP の接続情報・通知先の署名の鍵と受信 Webhook の URL）は sbirds-lib の `SecretBox` の v2 で暗号化する
+  （表・列・行の鍵を文脈にする. `SecretContext`）。起動のときに 1 台だけが、平文の受信 Webhook の URL を移し、前の形（v1）・前の鍵（`APP_SECRET_PREVIOUS`）の値を
+  今の鍵の v2 に書き直す（`Secrets`）。保存したメッセージはエンベロープ暗号化（`BlobKeys`・`BlobCrypto`）:
+  - 本文はデータの鍵（乱数）で AES-256-GCM で暗号化する。形式 `SK2` + 鍵の番号 + iv + 暗号文で、AAD は ID（本文の HMAC）。
+  - データの鍵と ID の鍵は、`SecretBox` で包んで表 `blob_key` に持つ（文脈 `blob_key.wrapped:<id>`）。APP_SECRET の入れ替えは `Secrets` が包み直すだけで、本文は書き直さない。ID も変わらない。
+  - 前の版の本文（`SK1`. 鍵は APP_SECRET から作っていた）は、この版で初めて起動したときに、今と前（`APP_SECRET_PREVIOUS`）の APP_SECRET から作った鍵を `legacy-enc`・`legacy-id` として登録して読む。
+  - 鍵が DB と一緒に漏れたときは、包み直しでは足りない（データの鍵も漏れている）。管理者が `POST /api/admin/blob-keys/rotate` で全メールを暗号化し直す（`BlobRotation`）:
+    新しいデータの鍵（`rekeyIds` なら ID の鍵も）を作り、裏で 1 台が今の鍵でない本体（`blob.enc_key`・`id_key`）を開いて暗号化し直す。ID が変わるものは、新しい ID で入れて
+    参照（message・upload・outbound）を付け替える。ほかのノードは 1 分ごとと、知らない鍵の本文を開くときに鍵を読み直す。頼んでから 10 分は終わっても見直し
+    （前の鍵で書かれたもの）、そのあと使われなくなった鍵を消す。
 - 送る範囲は、通知先の「受信トレイの新着すべて」（迷惑メール・既読にする規則のものを除く）と、振り分けの規則の処理「通知先に知らせる」（`notify`. 受信トレイ以外へ移したメールにも使える）。
   迷惑メール・ゴミ箱に入れたメールは知らせない。規則で選べる通知先は本人のものだけ（保存のときと配送のときの両方で確かめる）。
 - 送るのは差出人・件名・メールボックス・リンクだけで、本文は送らない（チャンネルの全員に見えるため）。stui に送る文の差出人・件名は、Markdown の記号をエスケープする（外の人が書式やリンクを作れないように）。

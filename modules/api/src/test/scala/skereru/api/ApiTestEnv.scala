@@ -48,6 +48,8 @@ trait ApiTestEnv extends CatsEffectSuite {
                        skakapo: FakeSkakapo,
                        xa: doobie.Transactor[IO])
 
+  private val secret = "test-app-secret-0123456789-abcdefghij"
+
   private val envFixture = ResourceSuiteLocalFixture(
     "env",
     dbCfg.fold(Resource.eval(IO.raiseError[Env](new RuntimeException("no db")))) { c =>
@@ -55,11 +57,11 @@ trait ApiTestEnv extends CatsEffectSuite {
         _ <- Resource.eval(Database.migrate(c))
         xa <- Database.transactor(c)
         topic <- Resource.eval(fs2.concurrent.Topic[IO, java.util.UUID])
+        crypto <- Resource.eval(BlobCrypto.load(xa, SecretBox(secret), List(secret), enabled = true))
       } yield {
         val users = new UserStore(xa); val domains = new DomainStore(xa); val mail = new MailStore(xa);
         val queue = new QueueStore(xa)
         val schedules = new ScheduleStore(xa)
-        val secret = "test-app-secret-0123456789"
         val mcfg = MailConfig(hostname = "mx.test.local", dnsServers = Nil)
         val cfg = ApiConfig(
           adminGroups = Set.empty,
@@ -71,7 +73,7 @@ trait ApiTestEnv extends CatsEffectSuite {
         val log = (_: String) => ()
         val box = SecretBox(secret)
         val dns = new JndiDns(Nil, 1000)
-        val blobs = new PgBlobs(mail, new BlobCrypto(secret, true), new BlobCache(1024 * 1024))
+        val blobs = new PgBlobs(mail, crypto, new BlobCache(1024 * 1024))
         val changes = new ChangeHub(mail, topic, users.usable)
         val delivery = new Delivery(
           mail,

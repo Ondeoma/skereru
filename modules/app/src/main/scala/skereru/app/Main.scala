@@ -46,6 +46,8 @@ final case class AppConfig(
   staticDir: Option[String],
   s3: Option[S3Config],
   appSecret: String,
+  /** 前の APP_SECRET（SecretBox で読むときだけ使う. 保存したメッセージの鍵〔blob_key〕も、起動のときに今の鍵で包み直す）. */
+  appSecretPrevious: List[String],
   encryptAtRest: Boolean,
   tlsCert: Option[String],
   tlsKey: Option[String],
@@ -93,13 +95,14 @@ object Main extends IOApp.Simple {
         queue = new QueueStore(xa)
         schedules = new ScheduleStore(xa)
         lock = new JobLock(xa, cfg.nodeId)
-        box = SecretBox(cfg.appSecret)
-        crypto = new BlobCrypto(cfg.appSecret, cfg.encryptAtRest)
+        box = SecretBox(cfg.appSecret, cfg.appSecretPrevious)
+        crypto <- Resource.eval(BlobCrypto.load(xa, box, cfg.appSecret :: cfg.appSecretPrevious, cfg.encryptAtRest))
         cache = new BlobCache(128L * 1024 * 1024)
         blobs <- cfg.s3 match {
           case Some(c) => S3Blobs.resource(c, mail, crypto, cache).widen[Blobs]
           case None => Resource.pure[IO, Blobs](new PgBlobs(mail, crypto, cache))
         }
+        blobRotation = new BlobRotation(xa, box, blobs, crypto)
         oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
         // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）.
         // 知らせの署名・照らし合わせの問い合わせには sbirds-lib の OidcClient を使う（ログインは skereru.auth.OidcClient のまま）
@@ -203,12 +206,18 @@ object Main extends IOApp.Simple {
               queue.purgeLog(90) *> queue.purgeDone(30) *> dmarc.purge(400) *> users.purgeAudit(365) *>
               queue.purgeBayes().void
           )),
+          // 保存したメールの鍵を読み直し（ほかのノードの暗号化し直しで増えた鍵）、頼まれていれば暗号化し直す（1 台だけ）
+          Periodic.run(1.minute, 1.minute, ErrorCode.BlobRotationFailed)(
+            crypto.refresh *> lock.exclusive("blob-rotation", 5.minutes)(blobRotation.run().void)
+          ),
           Periodic.run(15.minutes, 6.hours, ErrorCode.RetentionFailed)(lock.exclusive("retention", 5.hours)(
             mail.purgeOld(skereru.shared.SpecialUse.Junk, cfg.mail.junkRetentionDays) *>
               mail.purgeOld(skereru.shared.SpecialUse.Trash, cfg.mail.trashRetentionDays).void
           ))
         )
         _ <- loops.traverse_(_.background)
+        // 平文の秘密を暗号化して移し、保存した秘密を今の鍵の v2 に書き直す（JobLock で 1 台だけ）
+        _ <- Secrets.run(xa, lock, box).background
         rest =
           // ロードバランサー用のヘルスチェック。DB（プライマリ）に書けない状態なら 503
           Health.routes(
@@ -224,6 +233,7 @@ object Main extends IOApp.Simple {
             new ImportRoutes(importer, imports, mail, blobs, sess).routes <+>
             new InviteRoutes(invites, sess).routes <+>
             new AdminRoutes(adminSvc, users, domains, mail, queue, delivery, dmarc, sess).routes <+>
+            new BlobKeyRoutes(blobRotation, cfg.encryptAtRest, users, sess).routes <+>
             new WellKnownRoutes(domains, cfg.mail, cfg.stsMode).routes <+>
             RumRoutes.routes <+>
             new PushRoutes(pushStore, push, sess).routes <+>

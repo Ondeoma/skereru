@@ -24,7 +24,23 @@ object AppPasswords {
 
 /** skereru の秘密の値の暗号化（鍵の salt は skereru 固有. 変えると保存済みの値を復号できなくなる）. */
 object SecretBox {
-  def apply(secret: String): sbirds.auth.SecretBox = new sbirds.auth.SecretBox(secret, "skereru-secret-box:")
+  def apply(secret: String, previous: List[String] = Nil): sbirds.auth.SecretBox =
+    new sbirds.auth.SecretBox(secret, "skereru-secret-box:", previous)
 }
 
 type SecretBox = sbirds.auth.SecretBox
+
+/**
+ * 暗号化した列ごとの文脈（AAD）. 書くときと読むときで同じものを使う（別の行・列に写した暗号文は開けない）.
+ * 起動のときの書き直し（api の Secrets.columns）も、同じ表・列・行の鍵にする.
+ */
+object SecretContext {
+  private def of(table: String, column: String, key: Any): String = sbirds.auth.SecretBox.context(table, column, key)
+
+  def userIntegration(userId: java.util.UUID, kind: String): String = of("user_integration", "secret", s"$userId:$kind")
+  def domainDkim(id: java.util.UUID): String = of("domain", "dkim_private", id)
+  def importJob(id: java.util.UUID): String = of("import_job", "secret", id)
+  def notifySecret(id: java.util.UUID): String = of("notify_target", "secret_enc", id)
+  def notifyUrl(id: java.util.UUID): String = of("notify_target", "url_enc", id)
+  def blobKey(id: Int): String = of("blob_key", "wrapped", id)
+}

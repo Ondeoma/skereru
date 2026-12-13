@@ -67,7 +67,7 @@ def isStui(s: State) = s.kind.mapC(_ == NotifyKind.Stui)
 def isChatHook(s: State) = s.kind.mapC(_ == NotifyKind.ChatHook)
 def isWebhook(s: State) = s.kind.mapC(_ == NotifyKind.Webhook)
 def kindLabel(s: State) = s.kind.mapC(NotifyKind.label)
-/** 編集中の通知先の署名の鍵（作った後だけ表示する）. */
+/** 編集中の通知先の署名の鍵（作ったときの応答にだけ入っている）. */
 def secret(s: State) = s.secret
 
 val kindOpts: List[Opt] = NotifyKind.all.map(k => Opt(k, NotifyKind.label(k)))
@@ -148,13 +148,14 @@ def testingId(s: State) = s.testing.mapC(_.map(_.toString).getOrElse(""))
 
       <template v-if="isStui(s).mapC(!_)">
         <label class="field"><span>送り先の URL</span><input type="url" v-model="s.url" placeholder="https://…"></label>
-        <p v-if="isChatHook(s)" class="muted small">{{ stuiName }}・Slack・Mattermost の受信 Webhook の URL です（{{ stuiName }} ではチャンネルの設定の「連携」で作れます）。<code>{"text": "…", "username": "skereru"}</code> を送ります。</p>
+        <p v-if="isChatHook(s)" class="muted small">{{ stuiName }}・Slack・Mattermost の受信 Webhook の URL です（{{ stuiName }} ではチャンネルの設定の「連携」で作れます）。<code>{"text": "…", "username": "skereru"}</code> を送ります。URL は鍵なので、保存した後はホストと末尾だけを表示します（変えるときだけ入れ直してください）。</p>
         <template v-if="isWebhook(s)">
           <p class="muted small">イベント <code>mail.received</code> の JSON（<code>id</code>・<code>receivedAt</code>・<code>mailbox</code>・<code>from</code>・<code>subject</code>・<code>url</code>）を POST します。
             ヘッダー <code>X-Skereru-Signature</code> は、本文の HMAC-SHA256（<code>sha256=…</code>）です。下の署名の鍵で確かめてください。</p>
           <div v-if="secret(s).mapC(_.nonEmpty)" class="field"><span>署名の鍵</span>
             <div class="row"><code class="keytext grow">{{ secret(s) }}</code><button type="button" class="small" @click="Dom.copy(secret(s).v)">コピー</button></div></div>
-          <p v-if="isNew(s)" class="muted small">署名の鍵は、保存すると作ります。</p>
+          <p v-if="isNew(s)" class="muted small">署名の鍵は、保存すると作ります。作ったときだけ表示するので、控えてください。</p>
+          <p v-if="isNew(s).mapC(!_)" class="muted small">署名の鍵は、作ったときだけ表示します（あとからは見られません）。</p>
         </template>
       </template>
 

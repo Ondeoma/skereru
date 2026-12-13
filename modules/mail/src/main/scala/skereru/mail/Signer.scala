@@ -12,7 +12,7 @@ final class Signer(domains: DomainStore, box: skereru.auth.SecretBox, dns: Optio
 
   private def key(domain: String): IO[Option[(Domain, java.security.PrivateKey)]] =
     domains.domainByName(domain).map(_.flatMap { dom =>
-      box.decrypt(dom.dkimPrivate).flatMap(k =>
+      box.decrypt(dom.dkimPrivate, skereru.auth.SecretContext.domainDkim(dom.id)).flatMap(k =>
         scala.util.Try(Dkim.privateKey(java.util.Base64.getDecoder.decode(k))).toOption
       ).map(dom -> _)
     })

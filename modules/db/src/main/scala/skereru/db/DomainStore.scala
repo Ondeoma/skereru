@@ -40,7 +40,9 @@ final class DomainStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def isLocalDomain(name: String): IO[Boolean] = domainByName(name).map(_.isDefined)
 
-  def createDomain(name: String,
+  /** id は呼ぶ側が決める（DKIM の秘密鍵の暗号化の文脈に使う）. */
+  def createDomain(id: UUID,
+                   name: String,
                    autoProvision: Boolean,
                    selector: String,
                    priv: String,
@@ -48,7 +50,6 @@ final class DomainStore(xa: Transactor[IO]) extends TxStore(xa) {
     sql"select 1 from domain where name = $name".query[Int].option.flatMap {
       case Some(_) => fail(AppError(ErrorCode.DomainAlreadyExists, s"ドメイン $name は登録済みです"))
       case None =>
-        val id = UUID.randomUUID()
         sql"""insert into domain (id, name, auto_provision, dkim_selector, dkim_private, dkim_public) values ($id, $name, $autoProvision, $selector, $priv, $pub)"""
           .update.run.as(Right(id))
     }

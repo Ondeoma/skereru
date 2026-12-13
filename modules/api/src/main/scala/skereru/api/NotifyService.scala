@@ -10,12 +10,13 @@ import sbirds.db.{OutboxResult, Periodic}
 import sbirds.links.{StuiClient, StuiMessage, Webhook}
 import sbirds.net.NetGuard
 import sbirds.shared.AppError
-import skereru.auth.SecretBox
+import skereru.auth.{SecretBox, SecretContext}
 import skereru.core.{Address, ErrorCode, Mime, MimePart}
 import skereru.db.*
 import skereru.shared.*
 
 import java.time.Instant
+import scala.util.chaining.*
 import java.util.UUID
 import scala.concurrent.duration.*
 
@@ -28,6 +29,8 @@ import scala.concurrent.duration.*
  *  - chat_hook: stui・Slack・Mattermost の受信 Webhook に {"text": …, "username": …} を送る（URL が鍵）.
  *  - webhook: イベント mail.received の JSON を、HMAC-SHA256 の署名（X-Skereru-Signature）付きで送る.
  * 利用者が決めた URL へは hookHttp（NetGuard.client）で送り、内部のアドレスは policy（NOTIFY_ALLOW_INTERNAL）で許したものだけにする.
+ * 秘密の値は暗号化して持つ: webhook の署名の鍵（作ったときだけ返す）と、chat_hook の URL（URL が鍵. 一覧・更新の応答では伏せる.
+ * 伏せたまま保存されたら今の URL のまま）.
  */
 final class NotifyService(store: NotifyStore,
                           stui: Option[StuiClient],
@@ -47,21 +50,27 @@ final class NotifyService(store: NotifyStore,
       if n >= store.MaxTargets then IO.pure(Left(AppError(ErrorCode.NotifyTargetTooMany)))
       else
         validate(r).flatMap(_.traverse { v =>
+          // ID を先に決める（暗号化の文脈に使う）
+          val id = UUID.randomUUID()
+          val secret = Option.when(v.kind == NotifyKind.Webhook)(Crypto.randomToken(24))
+          val (url, urlEnc) = stored(id, v)
           val row = NotifyTargetRow(
-            UUID.randomUUID(),
+            id,
             userId,
             v.name,
             v.kind,
             v.channelId,
             v.channelName,
-            v.url,
-            Option.when(v.kind == NotifyKind.Webhook)(box.encrypt(Crypto.randomToken(24))),
+            url,
+            urlEnc,
+            secret.map(box.encrypt(_, SecretContext.notifySecret(id))),
             v.allInbox,
             v.enabled,
             None,
             Instant.now()
           )
-          store.insert(row).as(dto(row))
+          // 署名の鍵は、作ったときだけ返す
+          store.insert(row).as(dto(row).copy(secret = secret))
         })
     }
 
@@ -70,8 +79,12 @@ final class NotifyService(store: NotifyStore,
     store.target(userId, id).flatMap {
       case None => IO.pure(Left(AppError(ErrorCode.NotifyTargetNotFound)))
       case Some(t) =>
-        validate(r.copy(kind = t.kind)).flatMap(_.flatTraverse(v =>
-          store.update(userId, id, v) *>
+        // 伏せた URL のまま送られてきたら、今の URL のまま
+        val url = r.url.map(u =>
+          if secretUrl(t.kind) then sbirds.auth.SecretBox.unmaskUrl(u.trim, urlOf(t).getOrElse("")) else u
+        )
+        validate(r.copy(kind = t.kind, url = url)).flatMap(_.flatTraverse(v =>
+          stored(id, v).pipe((u, enc) => store.update(userId, id, v, u, enc)) *>
             store.target(userId, id).map(_.map(dto).toRight(AppError(ErrorCode.NotifyTargetNotFound)))
         ))
     }
@@ -127,7 +140,7 @@ final class NotifyService(store: NotifyStore,
           case Some(c) => c.notify(t.userId, NotifyService.stuiMessage(payload), t.channelId)
         }
       case NotifyKind.ChatHook =>
-        t.url match {
+        urlOf(t) match {
           case None => IO.pure((OutboxResult.Skip("URL がありません"), None))
           case Some(u) =>
             NetGuard.check(u, policy).flatMap {
@@ -138,7 +151,7 @@ final class NotifyService(store: NotifyStore,
             }
         }
       case NotifyKind.Webhook =>
-        (t.url, t.secretEnc.flatMap(box.decrypt)) match {
+        (t.url, t.secretEnc.flatMap(box.decrypt(_, SecretContext.notifySecret(t.id)))) match {
           case (Some(u), Some(sec)) =>
             val event = payload.hcursor.get[String]("event").getOrElse(MailEvent)
             Webhook.post(
@@ -185,6 +198,18 @@ final class NotifyService(store: NotifyStore,
       }
   }
 
+  /** URL そのものが鍵の通知先（受信 Webhook）. */
+  private def secretUrl(kind: String): Boolean = kind == NotifyKind.ChatHook
+
+  /** 保存する送り先（url, urlEnc）: 受信 Webhook の URL は暗号化し、平文の列は空にする. */
+  private def stored(id: UUID, v: NotifyTargetReq): (Option[String], Option[String]) =
+    if secretUrl(v.kind) then (None, v.url.map(box.encrypt(_, SecretContext.notifyUrl(id)))) else (v.url, None)
+
+  /** 送り先の URL（暗号文があれば開く. 無ければ平文の列〔移す前〕）. */
+  private def urlOf(t: NotifyTargetRow): Option[String] =
+    box.reveal(t.urlEnc, t.url, SecretContext.notifyUrl(t.id))
+
+  /** 一覧・更新の応答（受信 Webhook の URL は伏せる. 署名の鍵は返さない）. */
   private def dto(t: NotifyTargetRow): NotifyTargetDto =
     NotifyTargetDto(
       t.id,
@@ -192,8 +217,8 @@ final class NotifyService(store: NotifyStore,
       t.kind,
       t.channelId,
       t.channelName,
-      t.url,
-      t.secretEnc.flatMap(box.decrypt),
+      if secretUrl(t.kind) then urlOf(t).map(sbirds.auth.SecretBox.maskUrl) else t.url,
+      None,
       t.allInbox,
       t.enabled,
       t.lastError,

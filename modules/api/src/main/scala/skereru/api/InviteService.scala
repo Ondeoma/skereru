@@ -11,7 +11,7 @@ import org.http4s.*
 import org.http4s.circe.*
 import org.http4s.client.Client
 import org.http4s.headers.Authorization
-import skereru.auth.SecretBox
+import skereru.auth.{SecretBox, SecretContext}
 import skereru.core.*
 import skereru.db.*
 import skereru.mail.{Delivery, MailConfig}
@@ -165,7 +165,11 @@ final class InviteService(svc: MailService,
     else
       calendar(token.trim).flatMap {
         case Left(e) => IO.pure(Left(AppError(ErrorCode.SkuakaRequestFailed, e)))
-        case Right(_) => users.setIntegration(userId, Skuaka, box.encrypt(token.trim)).as(Right(()))
+        case Right(_) => users.setIntegration(
+            userId,
+            Skuaka,
+            box.encrypt(token.trim, SecretContext.userIntegration(userId, Skuaka))
+          ).as(Right(()))
       }
 
   def disconnect(userId: UUID): IO[Unit] = users.deleteIntegration(userId, Skuaka).void
@@ -174,7 +178,10 @@ final class InviteService(svc: MailService,
   def addToCalendar(s: AuthSession, id: UUID): Res[CalendarAddedDto] =
     if skuakaUrl.isEmpty then IO.pure(Left(AppError(ErrorCode.SkuakaNotLinked)))
     else
-      users.integration(s.user.id, Skuaka).map(_.flatMap(box.decrypt)).flatMap {
+      users.integration(
+        s.user.id,
+        Skuaka
+      ).map(_.flatMap(box.decrypt(_, SecretContext.userIntegration(s.user.id, Skuaka)))).flatMap {
         case None => IO.pure(Left(AppError(ErrorCode.SkuakaNotConnected)))
         case Some(token) =>
           loadInvite(s, id).flatMap {

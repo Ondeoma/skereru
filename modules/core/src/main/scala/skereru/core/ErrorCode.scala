@@ -142,6 +142,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case AgentNameInvalid extends ErrorCode("SKERERU-6104", 400, "エージェント専用アカウントの名前が正しくありません")
   case DmarcReportNotFound extends ErrorCode("SKERERU-6201", 404, "レポートが見つかりません")
   case MailConfigNotFound extends ErrorCode("SKERERU-6301", 404, "このドメインのメールの設定はありません")
+  case BlobRotationUnencrypted
+    extends ErrorCode("SKERERU-6401", 400, "メールを暗号化せずに保存している（ENCRYPT_AT_REST=false）ので、暗号化し直せません")
   case Unexpected extends ErrorCode("SKERERU-9001", 500, "サーバーでエラーが発生しました")
   case DatabaseNotReady extends ErrorCode("SKERERU-9002", 500, "データベースに接続できません")
   case HealthCheckFailed extends ErrorCode("SKERERU-9003", 500, "ヘルスチェックでデータベースに接続できません")
@@ -163,6 +165,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case DmarcReportFailed extends ErrorCode("SKERERU-9205", 500, "DMARC の集計レポートの処理に失敗しました")
   case NotifyWorkerFailed extends ErrorCode("SKERERU-9207", 500, "通知（stui・Webhook）の送信の処理に失敗しました")
   case NotifyPurgeFailed extends ErrorCode("SKERERU-9208", 500, "送り終えた通知の削除に失敗しました")
+  case BlobRotationFailed extends ErrorCode("SKERERU-9210", 500, "保存したメールの暗号化し直しに失敗しました")
   case SkawauSaveWorkerFailed extends ErrorCode("SKERERU-9209", 500, "添付の skawau への保存の処理に失敗しました")
   case DmarcReportUnreadable extends ErrorCode("SKERERU-9206", 400, "DMARC の集計レポートを読めません")
 }

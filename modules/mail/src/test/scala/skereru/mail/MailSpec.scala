@@ -45,7 +45,7 @@ class MailSpec extends CatsEffectSuite {
                        importer: Importer,
                        dmarc: DmarcStore)
 
-  private val secret = "test-app-secret-0123456789"
+  private val secret = "test-app-secret-0123456789-abcdefghij"
 
   private val envFixture = ResourceSuiteLocalFixture(
     "env",
@@ -73,18 +73,21 @@ class MailSpec extends CatsEffectSuite {
         tls = Some(new TlsHolder(None, None, "mx.test.local", log))
         dns = new JndiDns(Nil, 1000)
         box = SecretBox(secret)
-        blobs = new PgBlobs(mail, new BlobCrypto(secret, true), new BlobCache(10 * 1024 * 1024))
+        crypto <- Resource.eval(BlobCrypto.load(xa, box, List(secret), enabled = true))
+        blobs = new PgBlobs(mail, crypto, new BlobCache(10 * 1024 * 1024))
         spam = new SpamFilter(dns, queue, cfg, log)
         delivery =
           new Delivery(mail, domains, users, queue, blobs, spam, new Signer(domains, box), cfg, log, _ => IO.unit)
         // テスト用のドメインとユーザー
         dname = s"t${UUID.randomUUID().toString.take(8)}.example"
         (priv, pub) = Dkim.generate()
+        did0 = UUID.randomUUID()
         did <- Resource.eval(domains.createDomain(
+          did0,
           dname,
           false,
           "s1",
-          box.encrypt(java.util.Base64.getEncoder.encodeToString(priv)),
+          box.encrypt(java.util.Base64.getEncoder.encodeToString(priv), skereru.auth.SecretContext.domainDkim(did0)),
           pub
         ).map(_.toOption.get))
         mk = (name: String) =>

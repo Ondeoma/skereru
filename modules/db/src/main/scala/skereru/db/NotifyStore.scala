@@ -13,7 +13,10 @@ import skereru.shared.*
 import java.time.Instant
 import java.util.UUID
 
-/** 通知先の行（secretEnc は webhook の署名の鍵を暗号化したもの）. */
+/**
+ * 通知先の行（secretEnc は webhook の署名の鍵を暗号化したもの）.
+ * 送り先は url（平文. webhook）か urlEnc（暗号化. chat_hook の受信 Webhook の URL）. 移す前の chat_hook は url に平文がある.
+ */
 final case class NotifyTargetRow(id: UUID,
                                  userId: UUID,
                                  name: String,
@@ -21,6 +24,7 @@ final case class NotifyTargetRow(id: UUID,
                                  channelId: Option[String],
                                  channelName: Option[String],
                                  url: Option[String],
+                                 urlEnc: Option[String],
                                  secretEnc: Option[String],
                                  allInbox: Boolean,
                                  enabled: Boolean,
@@ -40,7 +44,7 @@ final class NotifyStore(xa: Transactor[IO]) extends TxStore(xa) {
   val MaxAttempts = 8
 
   private val cols =
-    fr"select t.id, t.user_id, t.name, t.kind, t.channel_id, t.channel_name, t.url, t.secret_enc, t.all_inbox, t.enabled, t.last_error, t.created_at from notify_target t"
+    fr"select t.id, t.user_id, t.name, t.kind, t.channel_id, t.channel_name, t.url, t.url_enc, t.secret_enc, t.all_inbox, t.enabled, t.last_error, t.created_at from notify_target t"
 
   def targets(userId: UUID): IO[List[NotifyTargetRow]] =
     tx((cols ++ fr"where t.user_id = $userId order by t.created_at").query[NotifyTargetRow].to[List])
@@ -52,15 +56,18 @@ final class NotifyStore(xa: Transactor[IO]) extends TxStore(xa) {
     tx(sql"select count(*) from notify_target where user_id = $userId".query[Int].unique)
 
   def insert(t: NotifyTargetRow): IO[Unit] = tx(
-    sql"""insert into notify_target (id, user_id, name, kind, channel_id, channel_name, url, secret_enc, all_inbox, enabled)
-          values (${t.id}, ${t.userId}, ${t.name}, ${t.kind}, ${t.channelId}, ${t.channelName}, ${t.url}, ${t.secretEnc},
+    sql"""insert into notify_target (id, user_id, name, kind, channel_id, channel_name, url, url_enc, secret_enc, all_inbox, enabled)
+          values (${t.id}, ${t.userId}, ${t.name}, ${t.kind}, ${t.channelId}, ${t.channelName}, ${t.url}, ${t.urlEnc}, ${t.secretEnc},
                   ${t.allInbox}, ${t.enabled})""".update.run.void
   )
 
-  /** 名前・送り先・範囲・有効を変える（種類と署名の鍵は変えない）. 送り先を変えたら、前の失敗の理由は消す. */
-  def update(userId: UUID, id: UUID, r: NotifyTargetReq): IO[Boolean] = tx(
+  /**
+   * 名前・送り先・範囲・有効を変える（種類と署名の鍵は変えない）. 送り先を変えたら、前の失敗の理由は消す.
+   * 送り先は url（平文）か urlEnc（暗号化）のどちらか（r.url は使わない）.
+   */
+  def update(userId: UUID, id: UUID, r: NotifyTargetReq, url: Option[String], urlEnc: Option[String]): IO[Boolean] = tx(
     sql"""update notify_target set name = ${r.name}, channel_id = ${r.channelId}, channel_name = ${r.channelName},
-            url = ${r.url}, all_inbox = ${r.allInbox}, enabled = ${r.enabled}, last_error = null
+            url = $url, url_enc = $urlEnc, all_inbox = ${r.allInbox}, enabled = ${r.enabled}, last_error = null
           where id = $id and user_id = $userId""".update.run.map(_ > 0)
   )
 
@@ -87,7 +94,7 @@ final class NotifyStore(xa: Transactor[IO]) extends TxStore(xa) {
    */
   def processDeliveries(batch: Int)(send: NotifyDeliveryRow => IO[(OutboxResult, Option[Int])]): IO[Int] =
     processEach(
-      sql"""select d.id, d.attempts, d.payload, t.id, t.user_id, t.name, t.kind, t.channel_id, t.channel_name, t.url, t.secret_enc,
+      sql"""select d.id, d.attempts, d.payload, t.id, t.user_id, t.name, t.kind, t.channel_id, t.channel_name, t.url, t.url_enc, t.secret_enc,
                    t.all_inbox, t.enabled, t.last_error, t.created_at
             from notify_delivery d join notify_target t on t.id = d.target_id
             where d.done_at is null and not d.failed and d.not_before <= now()

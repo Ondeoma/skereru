@@ -16,7 +16,7 @@
 ## 最初の設定
 
 1. `scripts/dist.sh` で `dist/` を作り、各ノードの `/opt/skereru/current/` に置く。
-2. `/etc/skereru/skereru.env` を書く。`APP_SECRET` は全ノードで同じ値（**変えると保存したメールと DKIM の鍵を読めなくなる**。安全な場所に控える）。
+2. `/etc/skereru/skereru.env` を書く。`APP_SECRET` は全ノードで同じ値（32 文字以上。**失うと保存したメールと DKIM の鍵を読めなくなる**。安全な場所に控える）。入れ替えるときは、新しい値を `APP_SECRET` に、今の値を `APP_SECRET_PREVIOUS` に入れて全ノードを起動し直し、ログの `[secret-rewrap]` で書き直しが終わったら `APP_SECRET_PREVIOUS` を外す（メールの本文は書き直さない）。
 3. TLS の証明書を用意する（Let's Encrypt など。`MAIL_HOSTNAME` と Web の名前を含める）。全ノードに同じ証明書を置く。更新されたファイルは10分以内に読み直す。
 4. IdP（OIDC）にクライアントを登録する。Redirect URI は `https://<PUBLIC_URL>/auth/callback`。管理者のグループを `ADMIN_GROUPS` に。
 5. 起動して、管理者でログインし「管理 → ドメイン」でドメインを追加する。「DNS の設定」に出るレコード（MX・SPF・DKIM・DMARC・MTA-STS・TLS-RPT・autoconfig）を DNS に設定する。
@@ -73,6 +73,19 @@
 - PostgreSQL を pgBackRest でバックアップする（メッセージの本体を DB に置く既定の構成では、これですべて）。
 - S3 互換ストレージに本体を置く場合は、ストレージ側もバックアップする（バージョニング・複製）。
 - `APP_SECRET` を失うとバックアップからも読めないので、別に保管する。
+
+## 保存したメールの鍵の入れ替え（全メールの暗号化し直し）
+
+ふだんの `APP_SECRET` の入れ替えでは、メールの本文は書き直さない（鍵を包み直すだけ）。
+`APP_SECRET` と DB（またはバックアップ）が一緒に漏れたおそれがあるときは、メールの鍵そのものも入れ替える:
+
+1. 新しい値を `APP_SECRET` に、今の値を `APP_SECRET_PREVIOUS` に入れて全ノードを起動し直す。ログの `[secret-rewrap]` で書き直しが終わるのを待つ。
+2. 管理者で `POST /api/admin/blob-keys/rotate`（本文 `{"rekeyIds": true}`）を呼ぶ。新しいデータの鍵と ID の鍵を作り、裏で 1 台が全メールを暗号化し直す（ID と参照も付け替える）。
+3. `GET /api/admin/blob-keys` で進み具合（`done`・`failed`・`remaining`・`finishedAt`）を見る。頼んでから 10 分たち、全部が終わったら、使われなくなった鍵を消して `finishedAt` が入る。
+   `failed` が 0 でなければ鍵は消さずに止まる（ログの SKERERU-9210 を見て直し、もう一度頼む）。
+4. 終わったら `APP_SECRET_PREVIOUS` を外し、古いバックアップを捨てる（古いバックアップは古い鍵で読める）。
+
+S3 互換ストレージに置いているときは、古いオブジェクトのバージョン（バージョニング）も消す。
 
 ## 迷惑メールの調整
 

@@ -117,7 +117,8 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `ADMIN_SESSION_HOURS` | 管理者のセッションの長さ（既定 8 時間。一般のユーザーは 14 日）。IdP で管理者のグループから外したら、遅くともこの時間で権限がなくなる。APIキーでのグループによる管理者の権限は、最後のログインから 7 日まで |
 | `OIDC_TRUST_EMAIL` | `email_verified` を返さない IdP の email を確かめたものとして扱う（既定 false）。利用者が自分で email を変えられる IdP（マルチテナントの Entra ID など）では、ほかの人のアカウントを乗っ取れるので有効にしない |
 | `AUTO_CREATE_USERS` | IdP でログインした未登録の人のユーザーを作るか（既定 true。false なら管理者が作ったユーザーだけ） |
-| `APP_SECRET` | 秘密の値（DKIM の鍵・保存したメッセージ）の暗号化に使う値。全ノード共通・32文字以上を推奨。秘密の値（`APP_SECRET`・`DATABASE_PASSWORD`・`OIDC_CLIENT_SECRET` など）が `change-me` のままだと起動しない |
+| `APP_SECRET` | 秘密の値（DKIM の鍵・保存したメッセージ・連携のトークン・通知先の鍵と URL）の暗号化に使う値。全ノード共通・32 文字以上（満たなければ起動しない）。秘密の値（`APP_SECRET`・`DATABASE_PASSWORD`・`OIDC_CLIENT_SECRET` など）が `change-me` のままだと起動しない |
+| `APP_SECRET_PREVIOUS` | 前の `APP_SECRET`（カンマ区切りで複数可）。入れ替えるときだけ入れ、起動のときに秘密の値と保存したメッセージの鍵を今の鍵に書き直したら（ログの `[secret-rewrap]`）外す。メッセージの本文は書き直さない |
 | `ENCRYPT_AT_REST` | メッセージを暗号化して保存する（既定 true） |
 | `MAIL_HOSTNAME` | メールサーバーの名前（HELO・バナー・MX・証明書の名前） |
 | `TLS_CERT` / `TLS_KEY` | TLS の証明書と秘密鍵（PEM）。更新されたら読み直す |
@@ -212,7 +213,8 @@ claude mcp add --transport http skereru https://mail.example.com/mcp --header "A
 - **HTML メール**: サーバーで無害化（スクリプト・イベント属性・フォーム・危険な CSS を除く）したうえで、別の URL から
   `sandbox`（スクリプト不可）と厳しい CSP 付きで iframe に表示。外部の画像は既定で読み込まない（開封の追跡を防ぐ）。添付ファイルは
   ダウンロード（`nosniff`・`sandbox`）として渡し、画像以外をブラウザで開かない
-- **保存**: メッセージは APP_SECRET から作った鍵で AES-256-GCM で暗号化して保存（ID は内容の HMAC。DB やストレージが漏れても読めない）。
+- **保存**: メッセージはデータの鍵で AES-256-GCM で暗号化して保存（ID は内容の HMAC。DB やストレージが漏れても読めない）。
+  データの鍵と ID の鍵は、APP_SECRET の鍵で包んで DB（`blob_key`）に持つ（エンベロープ暗号化。APP_SECRET を入れ替えても、鍵を包み直すだけで本文は書き直さない）。
   DKIM の秘密鍵も暗号化して保存
 - **監査**: ログイン・失敗・ロック・APIキー/アプリパスワードの発行と失効・管理の操作を監査ログに残す
 - **外への接続**: 外への送信・IMAP の取り込みは、接続先が内部のアドレス（プライベート・ループバック・予約など）ならつながず、確かめた IP に固定してつなぐ

@@ -28,7 +28,11 @@ class SkawauSpec extends ApiTestEnv {
       _ = assertEquals(str(ng._2, "code"), "SKERERU-4302")
 
       // 連携した（トークンを置く）
-      _ <- e.tokens.saveToken(uid, "skawau", e.box.encrypt("skawau-token"))
+      _ <- e.tokens.saveToken(
+        uid,
+        "skawau",
+        e.box.encrypt("skawau-token", sbirds.links.LinkClient.tokenContext(uid, "skawau"))
+      )
       st1 <- call(e, who, Method.GET, "/api/integrations/skawau").map(_._2)
       _ = assertEquals(st1.hcursor.get[Boolean]("connected").toOption, Some(true))
       root <- call(e, who, Method.GET, "/api/integrations/skawau/browse").map(_._2)
@@ -78,7 +82,8 @@ class SkawauSpec extends ApiTestEnv {
       _ = assertEquals(Option(u2).map(_._3), Some("見積書.pdf"))
 
       // トークンが失効していたら（401）、保存していたトークンを消して「連携していない」にする
-      _ <- e.tokens.saveToken(uid, "skawau", e.box.encrypt("revoked"))
+      _ <-
+        e.tokens.saveToken(uid, "skawau", e.box.encrypt("revoked", sbirds.links.LinkClient.tokenContext(uid, "skawau")))
       ex <- call(e, who, Method.GET, "/api/integrations/skawau/browse")
       _ = assertEquals(ex._1, Status.BadRequest)
       st2 <- call(e, who, Method.GET, "/api/integrations/skawau").map(_._2)

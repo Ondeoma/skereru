@@ -21,8 +21,17 @@ object Tls {
     if strong.nonEmpty then s.setEnabledCipherSuites(strong)
     val p = s.getSSLParameters
     p.setUseCipherSuitesOrder(true)
+    preferPostQuantum(p)
     s.setSSLParameters(p)
   }
+
+  /** 量子耐性のある鍵交換（ML-KEM と X25519 のハイブリッド）. JDK が対応していれば先頭に置く（相手が対応していなければ次の方式になる）. */
+  val PostQuantumGroup = "X25519MLKEM768"
+
+  def preferPostQuantum(p: javax.net.ssl.SSLParameters): Unit =
+    Option(p.getNamedGroups).filter(_.contains(PostQuantumGroup)).foreach(gs =>
+      p.setNamedGroups(PostQuantumGroup +: gs.filterNot(_ == PostQuantumGroup))
+    )
 
   private def blocks(pem: String, kind: String): List[Array[Byte]] =
     s"(?s)-----BEGIN $kind-----(.*?)-----END $kind-----".r.findAllMatchIn(pem).map(m =>

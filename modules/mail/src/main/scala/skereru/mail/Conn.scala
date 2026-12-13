@@ -151,6 +151,7 @@ final class Conn(private var socket: Socket, val remote: InetAddress, val localP
     val p = s.getSSLParameters
     p.setProtocols(Array("TLSv1.3", "TLSv1.2").filter(s.getSupportedProtocols.contains))
     if verify then p.setEndpointIdentificationAlgorithm("HTTPS")
+    Tls.preferPostQuantum(p)
     s.setSSLParameters(p)
     s.startHandshake()
     socket = s

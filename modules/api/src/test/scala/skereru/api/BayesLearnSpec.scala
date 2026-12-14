@@ -45,6 +45,10 @@ class BayesLearnSpec extends ApiTestEnv {
       boxes <- sql"select special_use, id from mailbox where user_id = $uid and special_use is not null"
         .query[(String, UUID)].to[List].transact(e.xa).map(_.toMap)
       junk = boxes(SpecialUse.Junk); inbox = boxes(SpecialUse.Inbox); sent = boxes(SpecialUse.Sent)
+      // 利用者が作ったメールボックス（special_use が null）
+      mine <-
+        sql"insert into mailbox (id, user_id, name, uidvalidity) values (${UUID.randomUUID()}, $uid, ${"自分の-" + tag}, 1) returning id"
+          .query[UUID].unique.transact(e.xa)
       // (名前, メールボックス, 何日前, 既読, 点数)
       _ <- List(
         ("spam-old", junk, 3, false, Some(9.0)),
@@ -54,17 +58,20 @@ class BayesLearnSpec extends ApiTestEnv {
         ("ham-new", inbox, 2, true, Some(0.5)),
         ("ham-high", inbox, 10, true, Some(6.0)),
         ("ham-noscore", inbox, 10, true, None),
-        ("sent-old", sent, 10, true, Some(0.0))
+        ("sent-old", sent, 10, true, Some(0.0)),
+        ("own-old", mine, 10, true, Some(0.5)),
+        ("both", inbox, 10, true, Some(0.5)),
+        ("both", junk, 3, false, Some(9.0))
       ).zipWithIndex.traverse_ { case ((name, box, days, seen, score), i) =>
-        message(e, uid, box, s"$name-$tag", i + 1L, days, seen, score)
+        message(e, uid, box, s"$name-$tag", i + 1L, days, seen, score, newBlob = !(name == "both" && box == junk))
       }
       first <- q.learnCandidates(spamDays = 1, hamDays = 7, junkScore = 5.0, limit = 100000)
-      mine = first.filter(_._1 == uid).map(c => c._2.stripSuffix(s"-$tag") -> c._3).toMap
+      found = first.filter(_._1 == uid).map(c => c._2.stripSuffix(s"-$tag") -> c._3).toMap
       _ <- q.train(uid, s"ham-old-$tag", Set(s"t-$tag"), spam = false)
       second <- q.learnCandidates(spamDays = 1, hamDays = 7, junkScore = 5.0, limit = 100000)
     } yield {
-      assertEquals(mine, Map("spam-old" -> true, "ham-old" -> false))
-      assertEquals(second.filter(_._1 == uid).map(_._2), List(s"spam-old-$tag"))
+      assertEquals(found, Map("spam-old" -> true, "ham-old" -> false, "own-old" -> false))
+      assertEquals(second.filter(_._1 == uid).map(_._2).toSet, Set(s"spam-old-$tag", s"own-old-$tag"))
     }
   }
 
@@ -80,9 +87,10 @@ class BayesLearnSpec extends ApiTestEnv {
                       n: Long,
                       daysAgo: Int,
                       seen: Boolean,
-                      score: Option[Double]) = {
+                      score: Option[Double],
+                      newBlob: Boolean) = {
     val flags = if seen then List(Flag.Seen) else Nil
-    (sql"insert into blob (id, size, data) values ($blob, 1, ${Array[Byte](1)})".update.run *>
+    (sql"insert into blob (id, size, data) values ($blob, 1, ${Array[Byte](1)})".update.run.whenA(newBlob) *>
       sql"""insert into message (id, user_id, mailbox_id, uid, modseq, blob_id, size, internal_date, flags, thread_id, spam_score)
             values (${UUID.randomUUID()}, $uid, $box, ${1000 + n}, 1, $blob, 1, now() - make_interval(days => $daysAgo),
                     $flags, ${UUID.randomUUID()}, ${score.map(_.toFloat)})""".update.run).transact(e.xa).void

@@ -207,11 +207,12 @@ final class QueueStore(xa: Transactor[IO]) extends TxStore(xa) {
    *  - ham: 受信トレイ・アーカイブ・利用者のメールボックスに hamDays 日より長く置かれた既読のもので、受信のときに点数が付き、
    *    迷惑メールの点（junkScore）に届かなかったもの（送信済み・下書き・取り込んだメールは点数がないので入らない）
    * 同じ blob が迷惑メールとほかのメールボックスの両方にあるものは、どちらとも決められないので学習しない.
+   * 利用者が作ったメールボックスは special_use が null なので、比べるときは is not distinct from を使う（= では null になる）.
    */
   def learnCandidates(spamDays: Int, hamDays: Int, junkScore: Double, limit: Int): IO[List[(UUID, String, Boolean)]] =
     tx(
       sql"""select user_id, blob_id, junk from (
-              select distinct on (m.user_id, m.blob_id) m.user_id, m.blob_id, b.special_use = ${SpecialUse.Junk} as junk, m.internal_date
+              select distinct on (m.user_id, m.blob_id) m.user_id, m.blob_id, b.special_use is not distinct from ${SpecialUse.Junk} as junk, m.internal_date
               from message m join mailbox b on b.id = m.mailbox_id
               where not exists (select 1 from bayes_learned l where l.user_id = m.user_id and l.blob_id = m.blob_id)
                 and ((b.special_use = ${SpecialUse.Junk} and m.internal_date < now() - make_interval(days => $spamDays))
@@ -221,7 +222,7 @@ final class QueueStore(xa: Transactor[IO]) extends TxStore(xa) {
                 and not exists (
                   select 1 from message o join mailbox ob on ob.id = o.mailbox_id
                   where o.user_id = m.user_id and o.blob_id = m.blob_id
-                    and (ob.special_use = ${SpecialUse.Junk}) <> (b.special_use = ${SpecialUse.Junk})
+                    and (ob.special_use is not distinct from ${SpecialUse.Junk}) <> (b.special_use is not distinct from ${SpecialUse.Junk})
                     and ob.special_use is distinct from ${SpecialUse.Trash})
               order by m.user_id, m.blob_id
             ) c order by internal_date desc limit $limit""".query[(UUID, String, Boolean)].to[List]

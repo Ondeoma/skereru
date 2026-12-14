@@ -71,6 +71,12 @@ final class OAuthStore(xa: Transactor[IO]) extends sbirds.oauth.OAuthCodeStore(x
           id = (select oauth_grant from api_key where key_hash = $hash))""".update.run.void
   )
 
+  /** そのクライアントの許可の持ち主（トークンは access token・refresh token のどちらでもよい。なければ None）。/oauth/whoami で使う。 */
+  def grantOwner(hash: Array[Byte], clientId: String): IO[Option[UUID]] = tx(
+    sql"""select user_id from oauth_grant where client_id = $clientId and (refresh_hash = $hash or
+          id = (select oauth_grant from api_key where key_hash = $hash))""".query[UUID].option
+  )
+
   /** 利用者の連携の一覧（クライアント・スコープ・許可した日時・最後に使った日時）。 */
   def grants(userId: UUID): IO[List[(String, List[String], Timestamp, Option[Timestamp])]] = tx(
     sql"""select g.client_id, g.scopes, g.created_at,

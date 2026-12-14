@@ -24,6 +24,7 @@ def mounted(s: State, props: Props): Unit = {
       case "connected" => Toasts.show(s"$name と連携しました")
       case "denied"    => Toasts.show("連携は許可されませんでした", error = true)
       case "expired"   => Toasts.show("連携の手続きの期限が切れました。もう一度やり直してください", error = true)
+      case sbirds.shared.LinkResult.AccountMismatch => Toasts.show(sbirds.shared.LinkResult.accountMismatchMessage(name), error = true)
       case _           => Toasts.show(s"$name と連携できませんでした", error = true)
     }
     dom.window.history.replaceState(null, "", "/settings")

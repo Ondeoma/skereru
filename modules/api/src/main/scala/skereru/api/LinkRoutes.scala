@@ -29,6 +29,13 @@ final class LinkRoutes(links: Map[String, LinkClient],
 
   /** 連携の入口のうち skereru で決めること（戻り先は設定の「連携」だけ）. */
   private object site extends LinkSite {
+
+    // 連携を始めた利用者の IdP の sub（相手に login_hint で渡し、トークンの持ち主と照らす）
+    def subOf(uid: UUID): IO[Option[String]] =
+      links.values.headOption.fold(IO.pure(Option.empty[String]))(_.store.subOf(
+        uid,
+        sbirds.db.AccountSql(sub = "oidc_sub")
+      ))
     def publicUrl: String = LinkRoutes.this.publicUrl
     def link(p: String): Option[LinkClient] = links.get(p)
     def withUser(req: Request[IO])(f: UUID => IO[Response[IO]]): IO[Response[IO]] = sessionOnly(req)(s => f(s.user.id))

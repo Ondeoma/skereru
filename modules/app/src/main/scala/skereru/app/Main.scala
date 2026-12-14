@@ -180,6 +180,12 @@ object Main extends IOApp.Simple {
         _ <- MailServers.start(MailServers.Deps(cfg.mail, Some(tls), delivery, mailAuth, mail, blobs, queue, dns, log))
         loops = List[IO[Unit]](
           UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs),
+          // 保存した連携のトークンが、連携を始めた利用者のものかを確かめる（別のアカウントで許可されたものを消す）
+          sbirds.links.LinkAccountCheck.run(
+            List(stuiLink, skawauLink, skakapoLink).flatten,
+            tokens.subOf(_, sbirds.db.AccountSql(sub = "oidc_sub")),
+            Some(lock)
+          ),
           worker.loop,
           worker.expireLoop,
           // stui・Webhook への通知の送信待ち（SKIP LOCKED で分担する）

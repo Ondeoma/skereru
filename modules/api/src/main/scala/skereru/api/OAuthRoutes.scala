@@ -42,6 +42,13 @@ final class OAuthRoutes(oauth: OAuthStore, users: UserStore, val sessions: Sessi
 
     def userId(s: AuthSession): UUID = s.user.id
 
+    // 許可の画面に出す名前と、連携元の login_hint と照らす IdP の sub
+    def account(uid: UUID): IO[Option[OAuthProvider.Account]] =
+      oauth.account(uid, sbirds.db.AccountSql(sub = "oidc_sub"))
+
+    def tokenOwner(req: Request[IO], c: OAuthClient, token: String): IO[Option[UUID]] =
+      oauth.grantOwner(Crypto.sha256(token), c.id)
+
     /** 求められたスコープ（なければ read）。クライアントに許していないものが含まれていれば None。 */
     override def scopes(c: OAuthClient, requested: Option[String]): Option[List[String]] =
       OAuthProvider.requestedScopes(c.scopes, requested, List(ApiScope.Read)).map(rs =>
@@ -75,6 +82,7 @@ final class OAuthRoutes(oauth: OAuthStore, users: UserStore, val sessions: Sessi
            |h1{font-size:1.15rem;margin:0 0 .8rem}p{line-height:1.7;margin:.4rem 0}.muted{color:#64748b;font-size:.85rem}.logo{color:#2563eb;font-weight:800}
            |.actions{display:flex;gap:.6rem;justify-content:flex-end;margin-top:1.2rem}button{font:inherit;border-radius:8px;padding:.5rem 1.1rem;cursor:pointer;
            |border:1px solid #cbd5e1;background:transparent;color:inherit}button.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+           |a.button{display:inline-block;text-decoration:none;border-radius:8px;padding:.5rem 1.1rem;background:#2563eb;color:#fff}
            |ul{padding-left:1.2rem;margin:.4rem 0}li{margin:.3rem 0;line-height:1.6}code{font-size:.8rem;color:#64748b}
            |.send{background:rgba(220,38,38,.08);border-radius:6px;padding:.2rem .4rem}.send b{color:#dc2626}</style></head>
            |<body><div class="card"><div class="logo">skereru</div>$body</div></body></html>""".stripMargin

@@ -155,7 +155,7 @@ object Main extends IOApp.Simple {
         importer = new Importer(mail, imports, blobs, box, dns, cfg.mail, log, changes.publish)
         invites = new InviteService(mailSvc, users, domains, mail, delivery, box, http, cfg.skuakaUrl, cfg.mail)
         worker = new OutboundWorker(queue, blobs, new SmtpClient(cfg.mail, dns), delivery, cfg.mail, log)
-        pushStore = new sbirds.push.PushStore(xa)
+        pushStore = new sbirds.push.PushStore(xa, Some(box))
         push <- Resource.eval(sbirds.push.PushService.create(pushStore, http, cfg.api.publicUrl, "skereru"))
         _ <- Resource.eval(delivery.refreshDomains *> startupNotes(cfg))
         // DMARC の集計レポートは、このサーバーのドメインについてのものだけを保存する

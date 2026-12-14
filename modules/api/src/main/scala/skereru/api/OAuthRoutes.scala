@@ -31,9 +31,7 @@ final class OAuthRoutes(oauth: OAuthStore, users: UserStore, val sessions: Sessi
   private val host = new OAuthProvider.Host[AuthSession] {
     val settings = OAuthProvider.Settings(
       "skereru",
-      cfg.cookieSecure,
-      invalidScopeDescription = Some("このクライアントに許していないスコープです"),
-      grantTypeMissing = Some("grant_type を指定してください")
+      cfg.cookieSecure
     )
     val codes = oauth
 

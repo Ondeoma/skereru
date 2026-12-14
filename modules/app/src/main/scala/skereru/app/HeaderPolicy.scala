@@ -24,7 +24,6 @@ object HeaderPolicy {
     extra = List(
       "Permissions-Policy" -> "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
       "Cross-Origin-Opener-Policy" -> "same-origin"
-    ),
-    keepExisting = true
+    )
   )
 }

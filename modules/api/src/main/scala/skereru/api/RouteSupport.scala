@@ -18,9 +18,6 @@ trait RouteSupport extends RouteHelpers {
 
   protected def bodyInvalid: sbirds.shared.ErrorCode = ErrorCode.RequestBodyInvalid
 
-  // 本文の読み取りの途中のエラー（大きすぎる本文を含む）は、これまでどおり RequestBodyInvalid（400）にする
-  override protected def bodyKeepsAppError: Boolean = false
-
   /** 0 以上 max 以下の整数のパラメータ（offset にも使うので、下限は RouteHelpers の 1 でなく 0）。 */
   override protected def intParam(req: Request[IO], k: String, default: Int, max: Int): Int =
     param(req, k).flatMap(_.toIntOption).map(v => math.max(0, math.min(v, max))).getOrElse(default)
@@ -37,7 +34,7 @@ trait RouteSupport extends RouteHelpers {
   private val safe = Set(Method.GET, Method.HEAD, Method.OPTIONS)
 
   /** 画面が付ける専用のヘッダー（X-Skereru）があるかを確かめる（オリジンは照合しない）。ログアウトでも使う。 */
-  protected val csrf: Csrf.Policy = Csrf.Policy.headerOnly("X-Skereru", Csrf.SafeWithOptions)
+  protected val csrf: Csrf.Policy = Csrf.Policy.headerOnly("X-Skereru")
 
   /**
    * ログインしていなければ 401。スコープが足りなければ 403。

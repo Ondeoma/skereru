@@ -52,6 +52,8 @@ final case class MailConfig(
   /** 外への送信・IMAP の取り込みで、社内のネットワーク（プライベートのアドレス）にもつなぐ（試験環境用。ループバック・リンクローカルは断る）。 */
   outboundAllowPrivate: Boolean = false,
   queueLifetimeHours: Int = 120,
+  /** 置かれたままのメールからベイズを自動で学習する（BAYES_AUTOLEARN. 既定 true）. */
+  bayesAutoLearn: Boolean = true,
   junkRetentionDays: Int = 30,
   trashRetentionDays: Int = 30,
   zone: ZoneId = ZoneId.of("Asia/Tokyo"),

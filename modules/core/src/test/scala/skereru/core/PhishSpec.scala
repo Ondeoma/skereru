@@ -93,6 +93,22 @@ class PhishSpec extends munit.FunSuite {
     assertEquals(v.action, SpamAction.Junk)
   }
 
+  test("URIBL: 1 つのゾーンに載っただけで、SPF・DKIM・DMARC が通っていても迷惑メールにする（認証の減点を付けない）") {
+    val signed = List(DkimResult("sender.example", "s1", "pass", ""))
+    val msg = s"From: x <x@sender.example>\nTo: a@example.co.jp\nSubject: s\nMessage-ID: <1@x>\nDate: $date\n" +
+      "Content-Type: text/plain; charset=utf-8\n\nhi\n"
+    val clean = SpamRules.evaluate(input(msg, signed), SpamThresholds())
+    assert(clean.hits.map(_.rule).toSet.subsetOf(SpamRules.AuthCredits), clean.hits)
+    assertEquals(clean.action, SpamAction.Deliver)
+    val listed = SpamRules.evaluate(
+      input(msg, signed).copy(uriblHits = List("evil.example" -> "multi.surbl.org")),
+      SpamThresholds()
+    )
+    assertEquals(listed.hits.map(_.rule), List("URIBL"))
+    assertEquals(listed.score, 5.0)
+    assertEquals(listed.action, SpamAction.Junk)
+  }
+
   test("URIBL に問い合わせるドメイン: 差出人・返信先・リンク先の組織ドメイン") {
     val m = bytes(
       "From: a@mail.sender.example\nReply-To: b@reply.example\nTo: x@y.example\nSubject: s\n\nsee https://www.link.example/a and http://10.0.0.1/\n"

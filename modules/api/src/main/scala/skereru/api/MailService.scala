@@ -268,7 +268,7 @@ final class MailService(mail: MailStore,
           // 学習してから、迷惑メール（または受信トレイ）へ移す
           metas.take(200).traverse_(m =>
             blobs.get(m.blobId).flatMap(_.traverse_(raw =>
-              queue.train(userId, Bayes.tokens(raw, Mime.parse(raw)), spam, undo = false)
+              queue.train(userId, m.blobId, Bayes.tokens(raw, Mime.parse(raw)), spam).void
             ))
           ) *>
             mail.special(userId, if spam then SpecialUse.Junk else SpecialUse.Inbox).flatMap(_.traverse(b =>

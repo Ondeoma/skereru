@@ -719,7 +719,7 @@ final class ImapSession(conn: Conn,
         try
           b.run(mail.byUids(boxId, uids).flatMap(_.take(50).traverse_ { m =>
             blobs.get(m.blobId).flatMap(_.traverse_(raw =>
-              queue.train(userId, Bayes.tokens(raw, Mime.parse(raw)), spam, undo = false)
+              queue.train(userId, m.blobId, Bayes.tokens(raw, Mime.parse(raw)), spam).void
             ))
           }))
         catch case e: Throwable => log(s"[imap] train: $e")

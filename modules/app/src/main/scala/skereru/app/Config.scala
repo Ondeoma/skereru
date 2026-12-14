@@ -171,6 +171,7 @@ object Config {
           outboundRequireTls = bool("OUTBOUND_REQUIRE_TLS", false),
           outboundAllowPrivate = bool("OUTBOUND_ALLOW_PRIVATE", false),
           queueLifetimeHours = int("QUEUE_LIFETIME_HOURS").getOrElse(120),
+          bayesAutoLearn = bool("BAYES_AUTOLEARN", true),
           junkRetentionDays = int("JUNK_RETENTION_DAYS").getOrElse(30),
           trashRetentionDays = int("TRASH_RETENTION_DAYS").getOrElse(30),
           zone = Op.zone(tz)

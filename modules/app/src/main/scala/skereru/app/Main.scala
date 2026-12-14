@@ -213,6 +213,13 @@ object Main extends IOApp.Simple {
           Periodic.run(15.minutes, 6.hours, ErrorCode.RetentionFailed)(lock.exclusive("retention", 5.hours)(
             mail.purgeOld(skereru.shared.SpecialUse.Junk, cfg.mail.junkRetentionDays) *>
               mail.purgeOld(skereru.shared.SpecialUse.Trash, cfg.mail.trashRetentionDays).void
+          )),
+          // 置かれたままのメールからのベイズの学習（1 台だけ. 初めは溜まっているメールを 10 分ごとに 500 通ずつ）
+          IO.whenA(cfg.mail.bayesAutoLearn)(Periodic.run(3.minutes, 10.minutes, ErrorCode.BayesLearnFailed)(
+            lock.exclusive(
+              "bayes-learn",
+              9.minutes
+            )(new BayesAutoLearn(queue, blobs, cfg.mail.thresholds.junk, log).run.void)
           ))
         )
         _ <- loops.traverse_(_.background)

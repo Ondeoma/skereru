@@ -3,6 +3,9 @@ package skereru.core
 /** 規則による点数づけ（SpamAssassin と同じ考え方。正の点ほど迷惑メールらしい）。 */
 object SpamRules {
 
+  /** 送信ドメイン認証の減点（URIBL に当たったときは付けない）. */
+  val AuthCredits: Set[String] = Set("SPF_PASS", "DKIM_VALID", "DMARC_PASS")
+
   private val DangerousExt = Set(
     "exe",
     "scr",
@@ -174,9 +177,16 @@ object SpamRules {
       if root.header("List-Unsubscribe").isEmpty then hit("UNSUB_NO_HEADER", 0.5, "配信停止の案内があるが List-Unsubscribe がない")
 
     // フィッシング: リンク先などのドメインの評判・よく似たドメイン・見た目と行き先が違うリンク
-    in.uriblHits.groupBy(_._2).toList.sortBy(_._1).foreach { (zone, hs) =>
-      hit("URIBL", 4.0, s"リンク先などのドメインが URIBL に載っている: ${hs.map(_._1).distinct.mkString(", ")}（$zone）")
+    // 載っていれば、それだけで迷惑メールの点（既定 5）に届くようにする. 送信ドメイン認証は差出人が名乗ったとおりかを示すだけで、
+    // 中身が安全なことは示さない（認証を通した配信サービス・乗っ取られたアカウントからのものが多い）ので、認証の減点は付けない
+    in.uriblHits.groupBy(_._2).toList.sortBy(_._1).zipWithIndex.foreach { case ((zone, hs), i) =>
+      hit(
+        "URIBL",
+        if i == 0 then 5.0 else 1.0,
+        s"リンク先などのドメインが URIBL に載っている: ${hs.map(_._1).distinct.mkString(", ")}（$zone）"
+      )
     }
+    if in.uriblHits.nonEmpty then hits.filterInPlace(h => !SpamRules.AuthCredits(h.rule))
     def lookalike(d: String) = Lookalike.find(d, in.protectedDomains)
     def describe(m: LookalikeMatch) = s"${m.domain} が ${m.target} に似ている（${m.kind.label}）"
     froms.iterator.flatMap(a => lookalike(a.domain)).nextOption().foreach { m =>

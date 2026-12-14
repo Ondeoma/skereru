@@ -172,8 +172,23 @@ final class QueueStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- ベイズの学習
 
-  /** 学習する（spam=true なら迷惑メールとして）。undo=true のときは前の学習を取り消してから（判定の付け替え）。 */
-  def train(userId: UUID, tokens: Set[String], spam: Boolean, undo: Boolean): IO[Unit] = tx {
+  /**
+   * メール 1 通を学習する（spam=true なら迷惑メールとして. 本人と全員の共有の両方）。同じメール（blob）を同じ判定で二度は数えず、
+   * 逆の判定で学習していれば前の学習を取り消してから付け替える。学習したら true.
+   */
+  def train(userId: UUID, blobId: String, tokens: Set[String], spam: Boolean): IO[Boolean] = tx {
+    // 行を足したか付け替えたときだけ返る（同じ判定なら返らない）. 返る値は前の判定（新しく足したなら null）
+    sql"""with prev as (select spam from bayes_learned where user_id = $userId and blob_id = $blobId)
+          insert into bayes_learned (user_id, blob_id, spam) values ($userId, $blobId, $spam)
+          on conflict (user_id, blob_id) do update set spam = excluded.spam, at = now() where bayes_learned.spam <> excluded.spam
+          returning (select spam from prev)""".query[Option[Boolean]].option.flatMap {
+      case None => FC.pure(false)
+      case Some(prev) => trainC(userId, tokens, spam, undo = prev.isDefined).as(true)
+    }
+  }
+
+  /** トークンを数える（undo=true のときは逆の判定の学習を 1 通ぶん取り消す）. */
+  private def trainC(userId: UUID, tokens: Set[String], spam: Boolean, undo: Boolean): ConnectionIO[Unit] = {
     val toks = tokens.toList
     val (ds, dh) = if spam then (1, if undo then -1 else 0) else (if undo then -1 else 0, 1)
     List(userId, Learning.Global).traverse_ { u =>
@@ -182,9 +197,35 @@ final class QueueStore(xa: Transactor[IO]) extends TxStore(xa) {
         Update[(UUID, String, Int, Int, Int, Int)](
           """insert into bayes_token (user_id, token, spam, ham) values (?, ?, ?, ?)
              on conflict (user_id, token) do update set spam = greatest(0, bayes_token.spam + ?), ham = greatest(0, bayes_token.ham + ?)"""
-        ).updateMany(toks.map(t => (u, t, math.max(0, ds), math.max(0, dh), ds, dh)))
+        ).updateMany(toks.map(t => (u, t, math.max(0, ds), math.max(0, dh), ds, dh))).void
     }
   }
+
+  /**
+   * 自動で学習するメール（利用者・blob・spam）。まだ学習していないもののうち、
+   *  - spam: 迷惑メールに spamDays 日より長く置かれたもの（その間に戻されなかった）
+   *  - ham: 受信トレイ・アーカイブ・利用者のメールボックスに hamDays 日より長く置かれた既読のもので、受信のときに点数が付き、
+   *    迷惑メールの点（junkScore）に届かなかったもの（送信済み・下書き・取り込んだメールは点数がないので入らない）
+   * 同じ blob が迷惑メールとほかのメールボックスの両方にあるものは、どちらとも決められないので学習しない.
+   */
+  def learnCandidates(spamDays: Int, hamDays: Int, junkScore: Double, limit: Int): IO[List[(UUID, String, Boolean)]] =
+    tx(
+      sql"""select user_id, blob_id, junk from (
+              select distinct on (m.user_id, m.blob_id) m.user_id, m.blob_id, b.special_use = ${SpecialUse.Junk} as junk, m.internal_date
+              from message m join mailbox b on b.id = m.mailbox_id
+              where not exists (select 1 from bayes_learned l where l.user_id = m.user_id and l.blob_id = m.blob_id)
+                and ((b.special_use = ${SpecialUse.Junk} and m.internal_date < now() - make_interval(days => $spamDays))
+                  or ((b.special_use is null or b.special_use in (${SpecialUse.Inbox}, ${SpecialUse.Archive}))
+                      and m.internal_date < now() - make_interval(days => $hamDays)
+                      and ${Flag.Seen} = any(m.flags) and m.spam_score is not null and m.spam_score < $junkScore))
+                and not exists (
+                  select 1 from message o join mailbox ob on ob.id = o.mailbox_id
+                  where o.user_id = m.user_id and o.blob_id = m.blob_id
+                    and (ob.special_use = ${SpecialUse.Junk}) <> (b.special_use = ${SpecialUse.Junk})
+                    and ob.special_use is distinct from ${SpecialUse.Trash})
+              order by m.user_id, m.blob_id
+            ) c order by internal_date desc limit $limit""".query[(UUID, String, Boolean)].to[List]
+    )
 
   /** トークンの数と学習した通数（本人の学習が足りなければ全体の学習を使う）。 */
   def bayesCounts(userId: UUID, tokens: Set[String]): IO[(Map[String, (Int, Int)], Int, Int)] = tx {
@@ -205,7 +246,12 @@ final class QueueStore(xa: Transactor[IO]) extends TxStore(xa) {
     load(userId).flatMap { r => if r._2 >= 30 && r._3 >= 30 then FC.pure(r) else load(Learning.Global) }
   }
 
-  def purgeBayes(): IO[Int] = tx(sql"delete from bayes_token where spam + ham <= 1 and random() < 0.1".update.run)
+  /** 一度しか出てこないトークンを少しずつ消す。消したメールの学習済みの印も消す（同じ blob がまた届けば、また学習できる）. */
+  def purgeBayes(): IO[Int] = tx(
+    sql"delete from bayes_token where spam + ham <= 1 and random() < 0.1".update.run *>
+      sql"delete from bayes_learned l where not exists (select 1 from message m where m.user_id = l.user_id and m.blob_id = l.blob_id)"
+        .update.run
+  )
 }
 
 object Learning {

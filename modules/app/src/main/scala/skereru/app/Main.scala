@@ -35,7 +35,7 @@ import scala.concurrent.duration.*
 
 final case class AppConfig(
   port: Int,
-  /** HTTP の待ち受けアドレス（BIND_HOST・HTTP_BIND. sbirds.http.Env.bindHost）。 */
+  /** HTTP の待ち受けアドレス（BIND_HOST. sbirds.http.Env.bindHost）。 */
   httpBind: Host,
   /** X-Forwarded-For を信じる接続元（ロードバランサー）。 */
   trustedProxies: List[(InetAddress, Int)],

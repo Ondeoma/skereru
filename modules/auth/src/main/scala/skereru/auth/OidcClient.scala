@@ -6,7 +6,7 @@ import io.circe.Json
 import org.http4s.*
 import org.http4s.circe.CirceEntityDecoder.*
 import org.http4s.client.Client
-import sbirds.auth.Crypto
+import sbirds.auth.{AppNames, Crypto}
 
 import java.time.Instant
 
@@ -59,7 +59,7 @@ final class OidcClient private (cfg: OidcConfig, http: Client[IO], meta: Ref[IO,
       )
     }
 
-  /** 認可コードをIDトークンに交換し、検証済みの Identity を返す。 */
+  /** 認可コードをIDトークンに交換し、検証済みの Identity を返す（ID トークンからは要る項目だけを sessionClaims に残す）。 */
   def authenticate(code: String, verifier: String, nonce: String, now: Instant): IO[Identity] =
     for {
       m <- discover
@@ -78,13 +78,15 @@ final class OidcClient private (cfg: OidcConfig, http: Client[IO], meta: Ref[IO,
         IO.fromEither(resp.hcursor.get[String]("id_token").leftMap(e => new RuntimeException(s"no id_token: $e")))
       claims <- IO.fromEither(IdToken.decodeClaims(idToken).leftMap(new RuntimeException(_)))
       id <- IO.fromEither(IdToken.validate(claims, m.issuer, cfg, nonce, now).leftMap(new RuntimeException(_)))
-    } yield id.copy(idToken = Some(idToken))
+    } yield id.copy(sessionClaims = Some(AppNames.claimsOf(idToken)))
 
-  /** IdP からもログアウトする URL（end_session_endpoint がなければ None）. */
-  def logoutUri(idToken: Option[String], postLogout: String): IO[Option[Uri]] =
+  /**
+   * IdP からもログアウトする URL（end_session_endpoint がなければ None）.
+   * id_token_hint は渡さず、client_id で知らせる（ID トークンはセッションに持たない）.
+   */
+  def logoutUri(postLogout: String): IO[Option[Uri]] =
     discover.attempt.map(_.toOption.flatMap(_.endSessionEndpoint).map { e =>
-      e.withQueryParams(Map("post_logout_redirect_uri" -> postLogout, "client_id" -> cfg.clientId) ++
-        idToken.map("id_token_hint" -> _))
+      e.withQueryParams(Map("post_logout_redirect_uri" -> postLogout, "client_id" -> cfg.clientId))
     })
 }
 

@@ -48,8 +48,11 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
 
   private def bearer(req: Request[IO]): Option[String] = HttpParts.bearer(req).filter(ApiKeys.looksLike)
 
-  /** セッションを発行する。管理者のセッションは短くする（IdP での権限の取り消しを早く反映するため）。 */
-  def issue(user: User, req: Request[IO], idToken: Option[String] = None): IO[ResponseCookie] = {
+  /**
+   * セッションを発行する。管理者のセッションは短くする（IdP での権限の取り消しを早く反映するため）。
+   * claims は OIDC でログインしたときの Identity.sessionClaims（アプリの一覧・アカウントの確かめに要る項目だけ）。
+   */
+  def issue(user: User, req: Request[IO], claims: Option[String] = None): IO[ResponseCookie] = {
     val token = Crypto.randomToken()
     users.groupsIO(user.id).flatMap { gs =>
       val ttl = if isAdmin(user, gs) then cfg.adminSessionTtl else cfg.sessionTtl
@@ -59,14 +62,14 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
         Instant.now().plusSeconds(ttl.toSeconds),
         Some(ReqInfo.clientIp(req)),
         req.headers.get(CIString("User-Agent")).map(_.head.value),
-        idToken
+        claims
       ).as(cookie.cookie(token, ttl.toSeconds))
     }
   }
 
-  /** sbirds のアプリの表示名（ログインしたときの ID トークンにある. API キーや開発用のログインでは空）. */
-  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionIdToken)
+  /** sbirds のアプリの表示名（ログインしたときにセッションに持った項目にある. API キーや開発用のログインでは空）. */
+  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionClaims)
 
-  /** セッションを消す. IdP からもログアウトするための id_token（OIDC でログインしていたとき）と、Cookie を消す指示を返す. */
-  def revoke(req: Request[IO]): IO[(Option[String], ResponseCookie)] = cookie.revoke(req)(users.deleteSession)
+  /** セッションを消し、Cookie を消す指示を返す. */
+  def revoke(req: Request[IO]): IO[ResponseCookie] = cookie.revoke(req)(users.deleteSession)
 }

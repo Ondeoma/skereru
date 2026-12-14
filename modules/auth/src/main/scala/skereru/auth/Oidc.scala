@@ -16,14 +16,18 @@ final case class OidcConfig(
   trustEmail: Boolean = false,
   scopes: List[String] = List("openid", "profile", "email"))
 
-/** emailVerified: IdP がメールアドレスを確かめたか（アカウントの結び付け・メールボックスの自動作成はこれが true のときだけ）。 */
+/**
+ * emailVerified: IdP がメールアドレスを確かめたか（アカウントの結び付け・メールボックスの自動作成はこれが true のときだけ）。
+ * sessionClaims: セッションに持つ、アプリの一覧・アカウントの確かめに要る項目だけの JSON（sbirds.auth.AppNames.claimsOf）。
+ * ID トークンそのものは持たない（署名付きの本人の証明なので）。
+ */
 final case class Identity(sub: String,
                           email: Option[String],
                           name: String,
                           groups: List[String],
                           picture: Option[String] = None,
                           emailVerified: Boolean = false,
-                          idToken: Option[String] = None)
+                          sessionClaims: Option[String] = None)
 
 final case class ProviderMetadata(issuer: String,
                                   authorizationEndpoint: Uri,

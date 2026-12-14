@@ -102,7 +102,7 @@ final class AuthRoutes(oidc: Option[OidcClient],
         case Some(u) if u.disabled => err(ErrorCode.UserDisabled)
         case Some(u) =>
           users.syncGroups(u.id, id.groups) *> adminSvc.autoProvision(u) *>
-            AuthRoutes.this.loggedIn(u, req, id.idToken).flatMap(c => AuthRoutes.this.redirect(back, Some(c)))
+            AuthRoutes.this.loggedIn(u, req, id.sessionClaims).flatMap(c => AuthRoutes.this.redirect(back, Some(c)))
       }
   }
 
@@ -110,11 +110,10 @@ final class AuthRoutes(oidc: Option[OidcClient],
     err(ErrorCode.CsrfHeaderMissing, "X-Skereru ヘッダーが必要です")
 
   private def postAuthLogout(req: Request[IO]): IO[Response[IO]] =
-    sessions.revoke(req).flatMap {
-      (idToken, c) =>
-        oidc.flatTraverse(_.logoutUri(idToken, s"${cfg.publicUrl.stripSuffix("/")}/")).flatMap { idp =>
-          Ok(Json.obj("redirect" -> idp.fold("/")(_.renderString).asJson)).map(_.addCookie(c))
-        }
+    sessions.revoke(req).flatMap { c =>
+      oidc.flatTraverse(_.logoutUri(s"${cfg.publicUrl.stripSuffix("/")}/")).flatMap { idp =>
+        Ok(Json.obj("redirect" -> idp.fold("/")(_.renderString).asJson)).map(_.addCookie(c))
+      }
     }
 
   private def postAuthDevLogin(req: Request[IO]): IO[Response[IO]] =
@@ -153,8 +152,8 @@ final class AuthRoutes(oidc: Option[OidcClient],
   private def safeReturn(s: Option[String]): String =
     sbirds.shared.SafePath.orElse(s)
 
-  private def loggedIn(u: User, req: Request[IO], idToken: Option[String] = None): IO[ResponseCookie] =
-    sessions.issue(u, req, idToken).flatTap(_ =>
+  private def loggedIn(u: User, req: Request[IO], claims: Option[String] = None): IO[ResponseCookie] =
+    sessions.issue(u, req, claims).flatTap(_ =>
       users.audit(Some(u.id), "web", "auth.login", None, Some(ReqInfo.clientIp(req))) *>
         sbirds.observe.Metrics.count("skereru.logins", "via" -> "web")
     )

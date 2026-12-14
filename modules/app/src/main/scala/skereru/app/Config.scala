@@ -110,8 +110,8 @@ object Config {
       clients <- oauthClients
       sts = opt("MTA_STS_MODE").getOrElse("testing").toLowerCase
       _ <- Either.cond(Set("testing", "enforce", "none")(sts), (), "MTA_STS_MODE は testing・enforce・none のどれかです")
-      // 待ち受けるアドレス（BIND_HOST. 前の名前の HTTP_BIND も読む）. 開発用のログインは誰でも管理者になれるので、既定ではこの機械の中からだけ受ける
-      bind <- bindHost(devLogin, "HTTP_BIND")
+      // 待ち受けるアドレス（BIND_HOST）. 開発用のログインは誰でも管理者になれるので、既定ではこの機械の中からだけ受ける
+      bind <- bindHost(devLogin)
     } yield {
       val base = pub.stripSuffix("/")
       val host = opt(

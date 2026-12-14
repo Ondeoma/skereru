@@ -37,7 +37,7 @@ x-app: &app
     PROXY_PROTOCOL_FROM: 10.89.80.10/32
     TRUSTED_PROXIES: 10.89.80.10/32
     # コンテナの中では、HAProxy から受けるためにすべてのアドレスで待ち受ける
-    HTTP_BIND: 0.0.0.0
+    BIND_HOST: 0.0.0.0
     MAIL_BIND: 0.0.0.0
     RELAY_HOST: mail
     RELAY_PORT: "1025"

@@ -21,13 +21,9 @@ final class AvatarRoutes(avatars: AvatarStore, val sessions: SessionAuth) extend
 
   private def putMeAvatar(req: Request[IO]): IO[Response[IO]] =
     authed(req) { s =>
-      req.body.take(AvatarImage.MaxBytes + 1L).compile.to(Array).flatMap { data =>
-        if data.length > AvatarImage.MaxBytes then err(ErrorCode.AvatarTooLarge)
-        else
-          AvatarImage.detect(data).fold(err(ErrorCode.AvatarTypeUnsupported)) { ct =>
-            avatars.save(s.user.id, ct, data) *> NoContent()
-          }
-      }
+      withImage(req, AvatarImage.MaxBytes, ErrorCode.AvatarTooLarge, ErrorCode.AvatarTypeUnsupported)((ct, data) =>
+        avatars.save(s.user.id, ct, data) *> NoContent()
+      )
     }
 
   private def deleteMeAvatar(req: Request[IO]): IO[Response[IO]] =
@@ -35,17 +31,7 @@ final class AvatarRoutes(avatars: AvatarStore, val sessions: SessionAuth) extend
 
   private def getUserAvatar(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req) { _ =>
-      avatars.find(id).flatMap {
-        case None => err(ErrorCode.AvatarNotFound)
-        case Some((ct, data)) =>
-          // JSON の変換が優先されないよう、バイト列のまま返す
-          IO.pure(Response[IO](Status.Ok).withBodyStream(fs2.Stream.emits(data)).putHeaders(
-            headers.`Content-Type`(MediaType.unsafeParse(ct)),
-            "Cache-Control" -> "private, max-age=31536000, immutable",
-            "X-Content-Type-Options" -> "nosniff",
-            "Content-Security-Policy" -> "default-src 'none'"
-          ))
-      }
+      avatars.find(id).flatMap(imageOr(_, ErrorCode.AvatarNotFound))
     }
 
 }

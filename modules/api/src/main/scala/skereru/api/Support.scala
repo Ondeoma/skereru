@@ -1,7 +1,5 @@
 package skereru.api
 
-import cats.effect.*
-import sbirds.shared.AppError
 import skereru.shared.*
 
 import scala.concurrent.duration.*
@@ -17,7 +15,7 @@ final case class ApiConfig(
   adminGroupFreshness: FiniteDuration = 7.days,
   devLogin: Boolean = false,
   maxUploadBytes: Long = 25L * 1024 * 1024,
-  timezone: String = "Asia/Tokyo",
+  timezone: String = sbirds.http.TimeZones.Default,
   version: String = "0.1.0",
   /** IdP でログインした人を、自動で作るか（メールアドレスのドメインが auto_provision のときだけアドレスも作る）。 */
   autoCreateUsers: Boolean = true,
@@ -47,10 +45,10 @@ object OAuthScopes {
   val All: List[String] = List(ApiScope.Read, ApiScope.Write, ApiScope.Send)
 }
 
-/** 処理の結果（Left はエラーコード付きの失敗. 応答は RouteSupport.fail）。 */
-type Res[A] = IO[Either[AppError, A]]
+/** 処理の結果（失敗は AppError. sbirds.http.Res）. */
+export sbirds.http.Res
 
 object Op {
   def zone(tz: String): java.time.ZoneId =
-    scala.util.Try(java.time.ZoneId.of(tz)).getOrElse(java.time.ZoneId.of("Asia/Tokyo"))
+    sbirds.http.TimeZones.of(tz)
 }

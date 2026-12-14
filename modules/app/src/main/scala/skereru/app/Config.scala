@@ -5,7 +5,8 @@ import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import skereru.api.*
-import skereru.auth.OidcConfig
+import sbirds.auth.OidcConfig
+import skereru.auth.OidcSettings
 import sbirds.auth.SecretBox
 import skereru.core.SpamThresholds
 import skereru.mail.*
@@ -59,12 +60,8 @@ object Config {
       )
       oidc <- (opt("OIDC_ISSUER"), opt("OIDC_CLIENT_ID"), opt("OIDC_CLIENT_SECRET")) match {
         case (Some(i), Some(c), Some(s)) =>
-          Right(Some(OidcConfig(
-            i,
-            c,
-            s,
-            s"${pub.stripSuffix("/")}/auth/callback",
-            opt("OIDC_GROUPS_CLAIM").getOrElse("groups"),
+          Right(Some(OidcSettings(
+            OidcConfig(i, c, s, s"${pub.stripSuffix("/")}/auth/callback", opt("OIDC_GROUPS_CLAIM").getOrElse("groups")),
             trustEmail = bool("OIDC_TRUST_EMAIL", false)
           )))
         case (None, None, None) if devLogin => Right(None)
@@ -117,7 +114,7 @@ object Config {
       val host = opt(
         "MAIL_HOSTNAME"
       ).getOrElse(scala.util.Try(java.net.URI.create(base).getHost).toOption.flatMap(Option(_)).getOrElse("localhost"))
-      val tz = opt("TIMEZONE").getOrElse("Asia/Tokyo")
+      val tz = opt("TIMEZONE").getOrElse(sbirds.http.TimeZones.Default)
       AppConfig(
         port = int("HTTP_PORT").getOrElse(8080),
         httpBind = bind,

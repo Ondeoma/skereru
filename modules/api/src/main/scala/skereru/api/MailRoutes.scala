@@ -11,8 +11,6 @@ import org.http4s.headers.`Content-Type`
 import skereru.db.*
 import skereru.shared.*
 
-import java.nio.charset.StandardCharsets
-
 /** メールボックス・メッセージ・送信・下書き・添付ファイル・変更の通知（SSE）。 */
 final class MailRoutes(svc: MailService,
                        mail: MailStore,
@@ -133,9 +131,7 @@ final class MailRoutes(svc: MailService,
             "<style>body{margin:0;padding:8px;font-family:system-ui,sans-serif;font-size:14px;line-height:1.5;color:#1e293b;background:#fff;word-wrap:break-word;overflow-wrap:anywhere}" +
             "img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}</style></head><body>" + h +
             "</body></html>"
-          IO.pure(Response[IO](Status.Ok).withEntity(page)(using EntityEncoder.stringEncoder).withContentType(
-            `Content-Type`(MediaType.text.html, Charset.`UTF-8`)
-          ).putHeaders(
+          IO.pure(sbirds.http.HttpParts.text(Status.Ok, page, MediaType.text.html).putHeaders(
             "Content-Security-Policy" ->
               s"sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox; default-src 'none'; $img; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
             "X-Content-Type-Options" -> "nosniff",
@@ -187,8 +183,10 @@ final class MailRoutes(svc: MailService,
 
   private def postUploads(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s =>
-      withUpload(req, cfg.maxUploadBytes)((name, ct, data) =>
-        respond(svc.upload(s.user.id, name, ct, data))(Created(_))
+      withUpload(req, cfg.maxUploadBytes)(up =>
+        fs2.io.file.Files[IO].readAll(up.path).compile.to(Array).flatMap(data =>
+          respond(svc.upload(s.user.id, up.name, up.contentType, data))(Created(_))
+        )
       )
     )
 
@@ -258,13 +256,10 @@ final class MailRoutes(svc: MailService,
   private val validName = MailText.validMailboxName
 
   /** ダウンロードのヘッダー（RFC 6266。日本語のファイル名は filename* で）。 */
-  private def disposition(kind: String, filename: String): (String, String) = {
-    val ascii = filename.map(c => if c >= 0x20 && c < 0x7f && c != '"' && c != '\\' then c else '_')
-    val enc = java.net.URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20")
-    "Content-Disposition" -> s"""$kind; filename="$ascii"; filename*=UTF-8''$enc"""
-  }
+  private def disposition(kind: String, filename: String): (String, String) =
+    "Content-Disposition" -> sbirds.http.HttpParts.contentDisposition(filename, kind == "inline")
 
-  private val safeInline = Set("image/png", "image/jpeg", "image/gif", "image/webp")
+  private val safeInline = sbirds.shared.ImageType.Raster
 
   private def bytes(data: Array[Byte], ct: String, headers: (String, String)*): IO[Response[IO]] = {
     val mt = MediaType.parse(ct).getOrElse(MediaType.application.`octet-stream`)

@@ -4,16 +4,18 @@ import cats.effect.*
 import org.http4s.*
 import org.typelevel.ci.CIString
 import sbirds.auth.Crypto
-import sbirds.http.{HttpParts, SessionCookie}
+import sbirds.http.{SessionAuthBase, SessionCookie}
 import skereru.auth.ApiKeys
 import skereru.db.*
 
 import java.time.Instant
 
 /** 認証: Cookie のセッション、または `Authorization: Bearer <APIキー>`。 */
-final class SessionAuth(users: UserStore, cfg: ApiConfig) {
-
-  private val cookie = new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl)
+final class SessionAuth(users: UserStore, cfg: ApiConfig)
+  extends SessionAuthBase[AuthSession](
+    new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl),
+    ApiKeys.looksLike
+  ) {
 
   private def isAdmin(u: User, gs: List[String]) = u.isAdmin || gs.exists(cfg.adminGroups.contains)
 
@@ -26,27 +28,18 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
       (gs.exists(cfg.adminGroups.contains) &&
         u.lastLoginAt.exists(_.isAfter(now.minusSeconds(cfg.adminGroupFreshness.toSeconds))))
 
-  def fromRequest(req: Request[IO]): IO[Option[AuthSession]] =
-    bearer(req) match {
-      case Some(token) =>
-        val now = Instant.now()
-        users.findApiKey(Crypto.sha256(token), now).map(_.map {
-          (u, gs, kid, scopes) =>
-            {
-              val mcp = req.pathInfo.renderString.startsWith("/mcp") ||
-                req.headers.get(CIString("X-Skereru-Mcp")).isDefined
-              AuthSession(u, gs, isAdminForKey(u, gs, now), AuthVia.ApiKey(kid, scopes.toSet, mcp))
-            }
-        })
-      case None =>
-        cookie.hash(req) match {
-          case None => IO.pure(None)
-          case Some(hash) =>
-            users.findSession(hash, Instant.now()).map(_.map((u, gs) => AuthSession(u, gs, isAdmin(u, gs))))
-        }
-    }
+  protected def findKey(hash: Array[Byte], req: Request[IO], now: Instant): IO[Option[AuthSession]] =
+    users.findApiKey(hash, now).map(_.map { (u, gs, kid, scopes) =>
+      val mcp = SessionAuthBase.mcp(req, "X-Skereru-Mcp")
+      AuthSession(u, gs, isAdminForKey(u, gs, now), AuthVia.ApiKey(kid, scopes.toSet, mcp))
+    })
 
-  private def bearer(req: Request[IO]): Option[String] = HttpParts.bearer(req).filter(ApiKeys.looksLike)
+  protected def findSession(hash: Array[Byte], now: Instant): IO[Option[AuthSession]] =
+    users.findSession(hash, now).map(_.map((u, gs) => AuthSession(u, gs, isAdmin(u, gs))))
+
+  protected def sessionClaims(hash: Array[Byte]): IO[Option[String]] = users.sessionClaims(hash)
+
+  protected def deleteSession(hash: Array[Byte]): IO[Unit] = users.deleteSession(hash)
 
   /**
    * セッションを発行する。管理者のセッションは短くする（IdP での権限の取り消しを早く反映するため）。
@@ -66,10 +59,4 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
       ).as(cookie.cookie(token, ttl.toSeconds))
     }
   }
-
-  /** sbirds のアプリの表示名（ログインしたときにセッションに持った項目にある. API キーや開発用のログインでは空）. */
-  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionClaims)
-
-  /** セッションを消し、Cookie を消す指示を返す. */
-  def revoke(req: Request[IO]): IO[ResponseCookie] = cookie.revoke(req)(users.deleteSession)
 }

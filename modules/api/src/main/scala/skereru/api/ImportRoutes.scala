@@ -8,8 +8,7 @@ import cats.effect.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import fs2.Stream
-import org.http4s.headers.{`Content-Disposition`, `Content-Type`}
-import org.typelevel.ci.CIStringSyntax
+import org.http4s.headers.`Content-Type`
 import skereru.core.MailExport
 import skereru.db.*
 import skereru.mail.{ImapSource, Importer}
@@ -56,7 +55,7 @@ final class ImportRoutes(importer: Importer,
           }
           IO.pure(Response[IO](Status.Ok)
             .withContentType(`Content-Type`(MediaType.unsafeParse("application/mbox")))
-            .putHeaders(`Content-Disposition`("attachment", Map(ci"filename" -> name)))
+            .putHeaders("Content-Disposition" -> sbirds.http.HttpParts.contentDisposition(name))
             .withBodyStream(mbox(boxes)))
         }
       }

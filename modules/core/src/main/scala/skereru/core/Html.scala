@@ -205,9 +205,8 @@ object Html {
     l.substring(0, e)
   }
 
-  /** テキストを HTML にする（返信の引用・署名用）。 */
-  def escape(s: String): String =
-    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+  /** テキストを HTML にする（返信の引用・署名用. escape は sbirds-lib）。 */
+  export sbirds.shared.Html.escape
 
   def fromText(s: String): String = escape(s).replace("\r\n", "\n").replace("\n", "<br>")
 

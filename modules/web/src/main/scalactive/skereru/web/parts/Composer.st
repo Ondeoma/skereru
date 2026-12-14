@@ -50,7 +50,7 @@ def initState(props: Props) = {
 def inBody(html: String, u: UploadDto): Boolean = html.contains("\"" + UploadDto.url(u.id) + "\"")
 
 def textToHtml(t: String): String =
-  t.split("\n", -1).map(l => "<p>" + l.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</p>").mkString
+  t.split("\n", -1).map(l => "<p>" + sbirds.shared.Html.escape(l) + "</p>").mkString
 
 def mounted(s: State, props: Props): Unit = {
   s.el.foreach { el =>

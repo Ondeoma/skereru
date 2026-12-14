@@ -49,8 +49,7 @@ final class WellKnownRoutes(domains: DomainStore, mcfg: MailConfig, stsMode: Str
   private def host(req: Request[IO]): String =
     req.headers.get[org.http4s.headers.Host].map(_.host.toLowerCase).getOrElse("")
 
-  private def xmlEscape(s: String) =
-    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+  private def xmlEscape(s: String) = sbirds.shared.Html.escape(s)
 
   private def autoconfig(domain: String): String = {
     val h = xmlEscape(mcfg.hostname)

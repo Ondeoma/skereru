@@ -8,21 +8,24 @@ import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
-import skereru.auth.*
+import sbirds.auth.{LoginResult, OidcClient}
 import sbirds.http.{Csrf, Errors, OidcLoginFlow}
+import skereru.auth.Oidc
 import skereru.db.*
 import skereru.mail.MailConfig
 import skereru.shared.*
 
-import java.time.Instant
-
-/** ログイン（OIDC の Authorization Code + PKCE・開発用のログイン）とログアウト。 */
+/**
+ * ログイン（OIDC の Authorization Code + PKCE・開発用のログイン）とログアウト。
+ * trustEmail は email_verified がない IdP のメールアドレスを確かめ済みとして扱うか（OIDC_TRUST_EMAIL）。
+ */
 final class AuthRoutes(oidc: Option[OidcClient],
                        users: UserStore,
                        adminSvc: AdminService,
                        val sessions: SessionAuth,
                        cfg: ApiConfig,
-                       mcfg: MailConfig)
+                       mcfg: MailConfig,
+                       trustEmail: Boolean = false)
   extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -39,21 +42,8 @@ final class AuthRoutes(oidc: Option[OidcClient],
   private def getAuthCallback(req: Request[IO]): IO[Response[IO]] = OidcLoginFlow.callback(flow)(req)
 
   /** OIDC のログインの流れ（sbirds.http.OidcLoginFlow）に差し込む、skereru の部分。 */
-  private val flow = new OidcLoginFlow.Host[Identity] {
-    val idp = oidc.map(o =>
-      // skereru は自前の OidcClient（確かめたメールアドレスかどうかを見る）
-      new OidcLoginFlow.Idp[Identity] {
-        def authorizationUri(state: String, verifier: String, nonce: String): IO[Uri] =
-          o.authorizationUri(state, verifier, nonce)
-        override def authorizationUri(state: String,
-                                      verifier: String,
-                                      nonce: String,
-                                      extra: List[(String, String)]): IO[Uri] =
-          o.authorizationUri(state, verifier, nonce, extra)
-        def authenticate(code: String, verifier: String, nonce: String, now: Instant): IO[Identity] =
-          o.authenticate(code, verifier, nonce, now)
-      }
-    )
+  private val flow = new OidcLoginFlow.Host[LoginResult] {
+    val idp = oidc.map(OidcLoginFlow.Idp(_))
     // state をこのブラウザの Cookie にも入れ、戻ってきたときに照合する（ほかの人のログインの続きを踏ませる「ログイン CSRF」を防ぐ）
     val cookie = OidcLoginFlow.StateCookie(cfg.loginCookieName, cfg.cookieSecure, path = "/")
 
@@ -89,21 +79,19 @@ final class AuthRoutes(oidc: Option[OidcClient],
       }
     }
 
-    def loggedIn(req: Request[IO], id: Identity, back: String): IO[Response[IO]] =
+    def loggedIn(req: Request[IO], r: LoginResult, back: String): IO[Response[IO]] = {
+      val id = r.identity
       // 確かめられていないメールアドレスでは、ほかのアカウントへの結び付けやメールボックスの自動作成をしない
-      users.login(
-        id.sub,
-        id.name,
-        id.email.filter(_ => id.emailVerified),
-        id.picture,
-        cfg.autoCreateUsers
-      ).flatMap {
+      users.login(id.sub, id.name, Oidc.verifiedEmail(id, trustEmail), id.picture, cfg.autoCreateUsers).flatMap {
         case None => err(ErrorCode.LoginUserNotRegistered)
         case Some(u) if u.disabled => err(ErrorCode.UserDisabled)
         case Some(u) =>
           users.syncGroups(u.id, id.groups) *> adminSvc.autoProvision(u) *>
-            AuthRoutes.this.loggedIn(u, req, id.sessionClaims).flatMap(c => AuthRoutes.this.redirect(back, Some(c)))
+            AuthRoutes.this.loggedIn(u, req, Some(r.sessionClaims)).flatMap(c =>
+              AuthRoutes.this.redirect(back, Some(c))
+            )
       }
+    }
   }
 
   private def rejectLogoutWithoutCsrf(req: Request[IO]): IO[Response[IO]] =

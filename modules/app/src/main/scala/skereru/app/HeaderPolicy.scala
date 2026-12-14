@@ -7,8 +7,7 @@ import skereru.api.*
 /** すべての応答に付けるセキュリティのヘッダー（ルートが付けたものは上書きしない）。 */
 object HeaderPolicy {
   // IdP が http（開発環境など）のときは、そのアイコンの画像も許す（https の画像はもとから許している）
-  private val idpImg: String = sys.env.get("OIDC_ISSUER").flatMap(u => scala.util.Try(java.net.URI.create(u)).toOption)
-    .filter(u => u.getScheme == "http" && u.getAuthority != null).fold("")(u => s" http://${u.getAuthority}")
+  private val idpImg: String = sbirds.http.Spa.httpOrigin(sys.env.get("OIDC_ISSUER")).fold("")(" " + _)
   // 画面のブラウザの観測（skorimako の RUM）の設定があれば、その SDK の読み込みと送信を許す
   private val rum = RumRoutes.origin.fold("")(" " + _)
   // 添付のプレビューは、画面で読み込んだ中身を blob: の URL で表示する（PDF は iframe、音声・動画は media）

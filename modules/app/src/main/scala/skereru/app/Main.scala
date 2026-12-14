@@ -22,7 +22,8 @@ import sbirds.http.{
 import sbirds.observe.Log
 import skereru.core.ErrorCode
 import skereru.api.*
-import skereru.auth.{OidcClient, OidcConfig, SecretBox}
+import sbirds.auth.OidcClient
+import skereru.auth.{OidcSettings, SecretBox}
 import skereru.db.*
 import skereru.mail.*
 import sbirds.observe.{HttpClientTelemetry, HttpTelemetry, Metrics, RumRoutes, Telemetry}
@@ -40,7 +41,7 @@ final case class AppConfig(
   /** X-Forwarded-For を信じる接続元（ロードバランサー）。 */
   trustedProxies: List[(InetAddress, Int)],
   db: DbConfig,
-  oidc: Option[OidcConfig],
+  oidc: Option[OidcSettings],
   api: ApiConfig,
   mail: MailConfig,
   staticDir: Option[String],
@@ -103,15 +104,8 @@ object Main extends IOApp.Simple {
           case None => Resource.pure[IO, Blobs](new PgBlobs(mail, crypto, cache))
         }
         blobRotation = new BlobRotation(xa, box, blobs, crypto)
-        oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
-        // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）.
-        // 知らせの署名・照らし合わせの問い合わせには sbirds-lib の OidcClient を使う（ログインは skereru.auth.OidcClient のまま）
-        idpOidc <- Resource.eval(cfg.oidc.traverse(c =>
-          sbirds.auth.OidcClient.create(
-            sbirds.auth.OidcConfig(c.issuer, c.clientId, c.clientSecret, c.redirectUri),
-            http
-          )
-        ))
+        // ログインと、IdP（sruru）で使えなくなった利用者を止める仕組み（知らせの署名・1 日 1 回の照らし合わせ）で同じものを使う
+        oidc <- Resource.eval(cfg.oidc.traverse(o => OidcClient.create(o.config, http)))
         idpEvents = new IdpUserEvents(users)
         tls <- Resource.eval(IO.blocking(new TlsHolder(
           cfg.tlsCert.map(Paths.get(_)),
@@ -185,7 +179,7 @@ object Main extends IOApp.Simple {
             skawau.traverse_(_.enqueue(uid, id)).whenA(o.saveAttachments)
         _ <- MailServers.start(MailServers.Deps(cfg.mail, Some(tls), delivery, mailAuth, mail, blobs, queue, dns, log))
         loops = List[IO[Unit]](
-          UserReconciler.optional(idpOidc, http, lock, idpEvents)(users.oidcSubs),
+          UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs),
           worker.loop,
           worker.expireLoop,
           // stui・Webhook への通知の送信待ち（SKIP LOCKED で分担する）
@@ -225,7 +219,7 @@ object Main extends IOApp.Simple {
             s"ok ${cfg.nodeId}",
             e => Log.report(ErrorCode.HealthCheckFailed, "", e)
           ) <+>
-            new AuthRoutes(oidc, users, adminSvc, sess, cfg.api, cfg.mail).routes <+>
+            new AuthRoutes(oidc, users, adminSvc, sess, cfg.api, cfg.mail, cfg.oidc.exists(_.trustEmail)).routes <+>
             new OAuthRoutes(new OAuthStore(xa), users, sess, cfg.api).routes <+>
             new MeRoutes(users, domains, mail, queue, sess, cfg.mail, notifyStore).routes <+>
             new AvatarRoutes(new AvatarStore(xa), sess).routes <+>
@@ -246,7 +240,7 @@ object Main extends IOApp.Simple {
               sess,
               (p, uid) => if p == "skawau" then skawau.flatTraverse(_.lastFailure(uid)) else IO.pure(None)
             ).routes
-        app = UserEventRoutes.optional(idpOidc, idpEvents) <+> rest <+>
+        app = UserEventRoutes.optional(oidc, idpEvents) <+> rest <+>
           new McpRoutes(rest, sess, cfg.api.publicUrl, cfg.api.version).routes
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
         pages = cfg.staticDir.fold(app)(d =>

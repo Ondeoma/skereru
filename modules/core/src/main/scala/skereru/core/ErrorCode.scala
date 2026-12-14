@@ -92,7 +92,6 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case StuiNotConfigured extends ErrorCode("SKERERU-4201", 400, "このサーバーでは stui と連携できません（管理者が STUI_URL などを設定していません）")
   case StuiNotConnected extends ErrorCode("SKERERU-4202", 400, "設定の「連携」で stui と連携してください")
   case StuiRequestFailed extends ErrorCode("SKERERU-4203", 502, "stui との通信に失敗しました")
-  case LinkStateInvalid extends ErrorCode("SKERERU-4204", 400, "連携の手続きが正しくありません。もう一度やり直してください")
   case LinkNotConfigured extends ErrorCode("SKERERU-4205", 400, "このサーバーでは、このサービスと連携できません（管理者が設定していません）")
   case NotifyTargetNotFound extends ErrorCode("SKERERU-4211", 404, "通知先が見つかりません")
   case NotifyTargetInvalid extends ErrorCode("SKERERU-4212", 400, "通知先の設定が正しくありません")

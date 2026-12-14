@@ -1,35 +1,19 @@
 package skereru.auth
 
-import org.http4s.*
-
-/*
- * OIDC のクライアント. sbirds-lib の auth（OidcClient）には email_verified（Identity.emailVerified）と
- * OIDC_TRUST_EMAIL（OidcConfig.trustEmail）がないため、skereru ではこのファイルを残す（アカウントの結び付けに必要）.
- */
-final case class OidcConfig(
-  issuer: String,
-  clientId: String,
-  clientSecret: String,
-  redirectUri: String,
-  groupsClaim: String = "groups",
-  /** email_verified がない IdP（Microsoft Entra ID など）でも、メールアドレスを確かめ済みとして扱う。 */
-  trustEmail: Boolean = false,
-  scopes: List[String] = List("openid", "profile", "email"))
+import sbirds.auth.{Identity, OidcConfig}
 
 /**
- * emailVerified: IdP がメールアドレスを確かめたか（アカウントの結び付け・メールボックスの自動作成はこれが true のときだけ）。
- * sessionClaims: セッションに持つ、アプリの一覧・アカウントの確かめに要る項目だけの JSON（sbirds.auth.AppNames.claimsOf）。
- * ID トークンそのものは持たない（署名付きの本人の証明なので）。
+ * OIDC のログインの設定. ログインそのものは sbirds-lib の OidcClient（署名の確認・JWKS と discovery の取り直し付き）を使う.
+ * trustEmail: email_verified がない IdP（Microsoft Entra ID など）でも、メールアドレスを確かめ済みとして扱う（OIDC_TRUST_EMAIL）.
  */
-final case class Identity(sub: String,
-                          email: Option[String],
-                          name: String,
-                          groups: List[String],
-                          picture: Option[String] = None,
-                          emailVerified: Boolean = false,
-                          sessionClaims: Option[String] = None)
+final case class OidcSettings(config: OidcConfig, trustEmail: Boolean = false)
 
-final case class ProviderMetadata(issuer: String,
-                                  authorizationEndpoint: Uri,
-                                  tokenEndpoint: Uri,
-                                  endSessionEndpoint: Option[Uri] = None)
+object Oidc {
+
+  /**
+   * アカウントの結び付け・メールボックスの自動作成に使ってよいメールアドレス（IdP が確かめたものだけ）.
+   * ID トークンに email_verified があればそれに従い、なければ trustEmail に従う.
+   */
+  def verifiedEmail(id: Identity, trustEmail: Boolean): Option[String] =
+    id.email.filter(_ => id.emailVerified.getOrElse(trustEmail))
+}

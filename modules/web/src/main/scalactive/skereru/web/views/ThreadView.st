@@ -142,7 +142,7 @@ def anyJunk(s: State) = s.thread.mapC(_.exists(_.messages.exists(isJunk)))
 def reply(m: MessageDetailDto, mode: String): Unit =
   Toasts.report(Api.get[ComposeTemplateDto](s"/api/messages/${m.summary.id}/compose?mode=$mode")) { t =>
     val sig = Store.settings.v.signature.trim
-    val sigHtml = if (sig.isEmpty) "" else "<p>-- <br>" + escape(sig).replace("\n", "<br>") + "</p>"
+    val sigHtml = if (sig.isEmpty) "" else "<p>-- <br>" + sbirds.shared.Html.escape(sig).replace("\n", "<br>") + "</p>"
     val sigText = if (sig.isEmpty) "" else s"\n\n-- \n$sig"
     Store.compose(ComposeReq(t.from, t.to, t.cc, Nil, t.subject, sigText + t.quotedText, Some("<p></p>" + sigHtml + t.quotedHtml), Nil,
       if (mode == "forward") None else Some(m.summary.id), if (mode == "forward") Some(m.summary.id) else None, None))
@@ -154,7 +154,6 @@ def segments(m: MessageDetailDto): List[Linkify.Segment] =
 def isLink(g: Linkify.Segment): Boolean = g match { case _: Linkify.Segment.Link => true; case _ => false }
 def href(g: Linkify.Segment): String = g match { case Linkify.Segment.Link(_, h) => h; case _ => "" }
 def segText(g: Linkify.Segment): String = g match { case Linkify.Segment.Link(t, _) => t; case Linkify.Segment.Text(t) => t }
-def escape(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 def htmlUrl(s: State, m: MessageDetailDto) = s.images.mapC(l => s"/api/messages/${m.summary.id}/html" + (if (l.contains(m.summary.id)) "?images=1" else ""))
 def showImages(s: State, m: MessageDetailDto): Unit = s.images := (s.images.v :+ m.summary.id).distinct

@@ -487,6 +487,46 @@ final case class FileImportReq(name: String) derives Encoder.AsObject, Decoder
 
 /** ファイルの取り込みで、1回に送ったメッセージの結果. */
 final case class ImportBatchDto(imported: Int, skipped: Int, failed: Int) derives Encoder.AsObject, Decoder
+
+/** IMAP の定期的な同期（ほかのメールサービスの直近のメールを、決めた間隔で取り込む）. */
+final case class ImapSyncDto(id: UUID,
+                             source: String,
+                             intervalMinutes: Int,
+                             enabled: Boolean,
+                             lastRunAt: Option[Timestamp],
+                             lastImported: Int,
+                             lastError: Option[String],
+                             nextRunAt: Timestamp,
+                             createdAt: Timestamp) derives Encoder.AsObject, Decoder
+
+/** 同期を作る（ログインできるか先に確かめる）. */
+final case class ImapSyncReq(host: String, port: Int, user: String, password: String, intervalMinutes: Int)
+  derives Encoder.AsObject, Decoder
+
+/** 同期を変える（入れたものだけ. password はつなげなくなったときに入れ直す）. */
+final case class ImapSyncUpdateReq(intervalMinutes: Option[Int] = None,
+                                   enabled: Option[Boolean] = None,
+                                   password: Option[String] = None) derives Encoder.AsObject, Decoder
+
+object ImapSync {
+
+  /** 選べる間隔（分）. */
+  val Intervals: List[Int] = List(5, 10, 15, 30, 60, 180, 360, 720, 1440)
+  val DefaultInterval = 15
+
+  /** 1回の同期で探す範囲（日）. IMAP の SINCE は日付の単位なので、実際には前の日の 0 時から. */
+  val WindowDays = 1
+
+  /** 1人が作れる同期の数. */
+  val MaxPerUser = 5
+
+  /** 続けてこの回数だけ失敗したら止める（パスワードを変えられたなど）. */
+  val MaxFailures = 10
+
+  def intervalLabel(m: Int): String =
+    if m < 60 then s"$m 分ごと"
+    else if m % 60 == 0 && m < 1440 then s"${m / 60} 時間ごと" else if m == 1440 then "1 日ごと" else s"$m 分ごと"
+}
 final case class CreatedApiKeyDto(key: String, info: ApiKeyDto) derives Encoder.AsObject, Decoder
 
 // ---------------------------------------------------------------- 管理

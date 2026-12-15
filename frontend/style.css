@@ -105,6 +105,11 @@ label { font-size: .88rem; }
 .field > span { font-size: .8rem; color: var(--muted); }
 .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
+/* 項目名を入力欄の上に置くフォーム. 行の中の入力欄は下の端でそろえる（コンボと入力欄の高さが違っても、ずれない） */
+.stack-form { margin-bottom: .8rem; }
+.stack-form .row { align-items: flex-end; margin-bottom: .8rem; }
+.stack-form label { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; }
+.stack-form label.grow { min-width: 12rem; }
 .muted { color: var(--muted); }
 .small { font-size: .82rem; }
 .error { color: var(--danger); }

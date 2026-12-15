@@ -33,7 +33,10 @@ class MailSpec extends sbirds.testkit.DbSuite("skereru") {
                        carol: (UUID, String, String),
                        imports: ImportStore,
                        importer: Importer,
-                       dmarc: DmarcStore)
+                       dmarc: DmarcStore,
+                       syncs: ImapSyncStore,
+                       syncer: ImapSyncer,
+                       xa: doobie.Transactor[IO])
 
   private val secret = "test-app-secret-0123456789-abcdefghij"
 
@@ -115,7 +118,25 @@ class MailSpec extends sbirds.testkit.DbSuite("skereru") {
         _ = delivery.onDmarcReport = (raw, authed) =>
           DmarcReport.fromMessage(raw).fold(e => IO(log(s"dmarc: $e")), a => dmarc.save(a, authed))
         _ <- MailServers.start(MailServers.Deps(cfg, tls, delivery, new MailAuth(users), mail, blobs, queue, dns, log))
-      } yield Env(cfg, users, domains, mail, queue, dname, alice, bob, carol, imports, importer, dmarc)
+        syncs = new ImapSyncStore(xa)
+        syncer = new ImapSyncer(importer, syncs, box, log, _ => IO.unit)
+      } yield Env(
+        cfg,
+        users,
+        domains,
+        mail,
+        queue,
+        dname,
+        alice,
+        bob,
+        carol,
+        imports,
+        importer,
+        dmarc,
+        syncs,
+        syncer,
+        xa
+      )
     }
   )
 
@@ -496,6 +517,66 @@ class MailSpec extends sbirds.testkit.DbSuite("skereru") {
       carolInbox2 <- count(e, e.carol._1, e.mail.special(e.carol._1, SpecialUse.Inbox))
       _ = assertEquals(carolInbox2, carolInbox)
       _ = assertEquals(again.map(_.imported), Some(0), again)
+    } yield ()
+  }
+
+  withEnv("同期: 直近のメールだけを取り込み、見たメールは消しても取り込み直さない. 失敗が続けば止める") { e =>
+    import doobie.implicits.*
+    import cats.syntax.all.*
+    import doobie.postgres.implicits.*
+    def has(user: UUID, subject: String): IO[Int] =
+      sql"select count(*) from message where user_id = $user and subject = $subject".query[Int].unique.transact(e.xa)
+    val tag = UUID.randomUUID().toString.take(6)
+    val req = ImapSyncReq("127.0.0.1", e.cfg.imapsPort.get, e.bob._2, e.bob._3, 15)
+    for {
+      _ <- send(e, "smtps", e.alice, List(e.bob._2), s"同期 古い $tag", "old")
+      _ <- send(e, "smtps", e.alice, List(e.bob._2), s"同期 新しい $tag", "new")
+      // 古いメール（3日前に届いたことにする）は、同期の範囲の外
+      _ <-
+        sql"update message set internal_date = now() - interval '3 days' where user_id = ${e.bob._1} and subject = ${s"同期 古い $tag"}"
+          .update.run.transact(e.xa)
+      bad <- e.syncer.create(e.carol._1, req.copy(password = "wrong"))
+      _ = assert(bad.left.exists(_._2.contains("ログインできません")), bad)
+      badInterval <- e.syncer.create(e.carol._1, req.copy(intervalMinutes = 7))
+      _ = assert(badInterval.left.exists(_._1 == ErrorCode.ImapSyncInvalid), badInterval)
+      created <- e.syncer.create(e.carol._1, req).map(_.fold(x => fail(x._2), identity))
+      _ <- e.syncer.runDue("test")
+      newOne <- has(e.carol._1, s"同期 新しい $tag")
+      oldOne <- has(e.carol._1, s"同期 古い $tag")
+      _ = assertEquals((newOne, oldOne), (1, 0))
+      after <- e.syncs.find(e.carol._1, created.id)
+      _ = assert(after.exists(a => a.lastRunAt.isDefined && a.lastError.isEmpty && a.lastImported >= 1), after)
+      // 時刻が来ていなければ動かない. 取り込んだメールを消しても、取り込み直さない
+      _ <- sql"delete from message where user_id = ${e.carol._1} and subject = ${s"同期 新しい $tag"}".update.run
+        .transact(e.xa)
+      _ <- e.syncs.runNow(e.carol._1, created.id)
+      _ <- e.syncer.runDue("test")
+      again <- has(e.carol._1, s"同期 新しい $tag")
+      _ = assertEquals(again, 0)
+      // 新しく届いたメールは取り込む
+      _ <- send(e, "smtps", e.alice, List(e.bob._2), s"同期 次 $tag", "next")
+      _ <- e.syncs.runNow(e.carol._1, created.id)
+      _ <- e.syncer.runDue("test")
+      next <- has(e.carol._1, s"同期 次 $tag")
+      _ = assertEquals(next, 1)
+      // 間隔を変える. 違うパスワードは、ログインできないので受け付けない
+      changed <- e.syncer.update(e.carol._1, created.id, ImapSyncUpdateReq(intervalMinutes = Some(60)))
+      _ = assertEquals(changed.toOption.map(_.intervalMinutes), Some(60))
+      wrongPw <- e.syncer.update(e.carol._1, created.id, ImapSyncUpdateReq(password = Some("wrong")))
+      _ = assert(wrongPw.isLeft, wrongPw)
+      // 失敗が続けば止める. 有効にし直すと再開する
+      stops <- (1 to ImapSync.MaxFailures).toList.traverse(_ => e.syncs.finish(created.id, 0, Some("つながりません")))
+      _ = assertEquals(stops.count(identity), 1)
+      _ = assert(stops.last)
+      stopped <- e.syncs.find(e.carol._1, created.id)
+      _ = assertEquals(stopped.map(_.enabled), Some(false))
+      resumed <- e.syncer.update(e.carol._1, created.id, ImapSyncUpdateReq(enabled = Some(true)))
+      _ = assert(resumed.exists(r => r.enabled && r.lastError.isEmpty), resumed)
+      // ほかの人の同期は見えない・消せない
+      others <- e.syncs.find(e.bob._1, created.id)
+      _ = assertEquals(others, None)
+      n <- e.syncs.delete(e.carol._1, created.id)
+      _ = assertEquals(n, 1)
     } yield ()
   }
 

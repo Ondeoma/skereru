@@ -220,7 +220,22 @@ final class Importer(mail: MailStore,
   // ---------------------------------------------------------------- IMAP
 
   /** IMAP の取り込みを始める（ログインできるか先に確かめる。接続情報は暗号化して置き、終わったら消す）。 */
-  def startImap(userId: UUID, src: ImapSource): IO[Either[String, ImportJobDto]] = {
+  def startImap(userId: UUID, src: ImapSource): IO[Either[String, ImportJobDto]] =
+    checkLogin(src).flatMap(_.flatTraverse { s =>
+      // 取り込みの ID を先に決める（接続情報の暗号化の文脈に使う）
+      val id = UUID.randomUUID()
+      store.create(
+        userId,
+        "imap",
+        Importer.sourceLabel(s),
+        Some(box.encrypt(s.asJson.noSpaces, skereru.auth.SecretContext.importJob(id))),
+        "queued",
+        id
+      ).map(_.left.map(_.message))
+    })
+
+  /** 接続先を確かめて整え（ホストは小文字・ユーザー名は前後の空白を除く）、ログインできるかを試す. */
+  def checkLogin(src: ImapSource): IO[Either[String, ImapSource]] = {
     val host = src.host.trim.toLowerCase
     if host.isEmpty || src.user.trim.isEmpty || src.password.isEmpty then IO.pure(Left("サーバー・ユーザー名・パスワードを入力してください"))
     else if !(Address.validDomain(host) || host.headOption.exists(_.isDigit)) || host.length > 253 then
@@ -228,19 +243,9 @@ final class Importer(mail: MailStore,
     else if src.port < 1 || src.port > 65535 then IO.pure(Left("ポートが正しくありません"))
     else {
       val s = src.copy(host = host, user = src.user.trim)
-      IO.blocking(withStore(s)(_ => ())).attempt.flatMap {
-        case Left(e) => IO.pure(Left(s"ログインできませんでした: ${Importer.reason(e)}"))
-        case Right(_) =>
-          // 取り込みの ID を先に決める（接続情報の暗号化の文脈に使う）
-          val id = UUID.randomUUID()
-          store.create(
-            userId,
-            "imap",
-            s"${s.user} (${s.host})",
-            Some(box.encrypt(s.asJson.noSpaces, skereru.auth.SecretContext.importJob(id))),
-            "queued",
-            id
-          ).map(_.left.map(_.message))
+      IO.blocking(withStore(s)(_ => ())).attempt.map {
+        case Left(e) => Left(s"ログインできませんでした: ${Importer.reason(e)}")
+        case Right(_) => Right(s)
       }
     }
   }
@@ -299,73 +304,94 @@ final class Importer(mail: MailStore,
     import jakarta.mail.*
     def run[A](io: IO[A]): A = b.run(io)
     val boxes = new Boxes(job.userId)
-    val folders = st.getDefaultFolder.list("*").toList
-    val plans = folders.map { f =>
+    eachFolder(st, cancelled, name => !resume.done(name)) { (f, t, onlyIfNew) =>
+      val name = f.getFullName
+      val uf = f.asInstanceOf[UIDFolder]
+      run(store.progress(job.id, 0, 0, 0, Some(name)))
+      // 前に切れたところ（覚えておいた UID）の続きから. 「n:*」は n より大きい UID がなくても最後の1通を返すので除く
+      val from = resume.nextUid(name)
+      val msgs = uf.getMessagesByUID(from, UIDFolder.MAXUID).filter(m => uf.getUID(m) >= from)
+      importMessages(job.userId, f, msgs, t, onlyIfNew, boxes, b, cancelled)(
+        (m, _) => resume.advance(name, uf.getUID(m)),
+        (ok, dup, bad) => run(store.progress(job.id, ok, dup, bad) *> notify(job.userId).whenA(ok > 0))
+      )
+      if !cancelled() then resume.finish(name)
+    }
+  }
+
+  /**
+   * 取り込むフォルダを順に開いて f（フォルダ, 取り込み先, onlyIfNew）を呼ぶ（読むだけで開き、終えたら閉じる）.
+   * 取り込まないフォルダ（ゴミ箱など）は飛ばす. 「すべてのメール」は最後に（ほかのフォルダで取り込んでいないもの＝アーカイブだけを取り込む）.
+   * want: フォルダの名前で、開くかを決める（続きから取り込むとき、終えたフォルダを飛ばす）.
+   */
+  private[mail] def eachFolder(st: jakarta.mail.Store, cancelled: () => Boolean, want: String => Boolean = _ => true)(
+    f: (jakarta.mail.Folder, ImportTarget, Boolean) => Unit): Unit = {
+    import jakarta.mail.*
+    val plans = st.getDefaultFolder.list("*").toList.map { f =>
       val attrs = f match {
         case i: org.eclipse.angus.mail.imap.IMAPFolder => i.getAttributes.toSet
         case _ => Set.empty[String]
       }
       f -> MailImport.imapFolder(f.getFullName, f.getSeparator, attrs)
     }
-    // 「すべてのメール」は最後に（ほかのフォルダで取り込んでいないもの＝アーカイブだけを取り込む）
     val ordered = plans.filter(_._2 != ImapFolderPlan.AllMail) ++ plans.filter(_._2 == ImapFolderPlan.AllMail)
-    ordered.foreach {
-      (f, plan) =>
-        {
-          val (target, onlyIfNew) = plan match {
-            case ImapFolderPlan.Into(t) => (Some(t), false)
-            case ImapFolderPlan.AllMail => (Some(ImportTarget.Special(SpecialUse.Archive)), true)
-            case ImapFolderPlan.Skip => (None, false)
-          }
-          val name = f.getFullName
-          target.filterNot(_ => resume.done(name)).foreach { t =>
-            if (f.getType & Folder.HOLDS_MESSAGES) != 0 && !cancelled() then {
-              f.open(Folder.READ_ONLY)
-              try {
-                val uf = f.asInstanceOf[UIDFolder]
-                run(store.progress(job.id, 0, 0, 0, Some(name)))
-                // 前に切れたところ（覚えておいた UID）の続きから. 「n:*」は n より大きい UID がなくても最後の1通を返すので除く
-                val from = resume.nextUid(name)
-                val msgs = uf.getMessagesByUID(from, UIDFolder.MAXUID).filter(m => uf.getUID(m) >= from)
-                msgs.grouped(50).foreach { batch =>
-                  if !cancelled() then {
-                    val fp = new FetchProfile()
-                    fp.add(FetchProfile.Item.FLAGS); fp.add(FetchProfile.Item.SIZE);
-                    fp.add(UIDFolder.FetchProfileItem.UID)
-                    f.fetch(batch, fp)
-                    var (ok, dup, bad) = (0, 0, 0)
-                    try {
-                      batch.foreach { m =>
-                        val outcome =
-                          if m.getSize > cfg.maxMessageBytes then ImportOutcome.TooLarge
-                          else {
-                            val out = new ByteArrayOutputStream(math.max(1024, m.getSize))
-                            m.writeTo(out)
-                            val p = Placement(List(t), m.isSet(Flags.Flag.SEEN), m.isSet(Flags.Flag.FLAGGED))
-                            run(importOne(
-                              job.userId,
-                              out.toByteArray,
-                              boxes,
-                              p,
-                              Option(m.getReceivedDate).map(_.toInstant),
-                              onlyIfNew
-                            ))
-                          }
-                        outcome match {
-                          case ImportOutcome.Imported => ok += 1
-                          case ImportOutcome.Duplicate => dup += 1
-                          case _ => bad += 1
-                        }
-                        resume.advance(name, uf.getUID(m))
-                      }
-                    } finally run(store.progress(job.id, ok, dup, bad) *> notify(job.userId).whenA(ok > 0))
-                  }
-                }
-                if !cancelled() then resume.finish(name)
-              } finally scala.util.Try(f.close(false))
-            }
-          }
+    ordered.foreach { (folder, plan) =>
+      val target = plan match {
+        case ImapFolderPlan.Into(t) => Some((t, false))
+        case ImapFolderPlan.AllMail => Some((ImportTarget.Special(SpecialUse.Archive), true))
+        case ImapFolderPlan.Skip => None
+      }
+      target.filter(_ => want(folder.getFullName)).foreach { (t, onlyIfNew) =>
+        if (folder.getType & Folder.HOLDS_MESSAGES) != 0 && !cancelled() then {
+          folder.open(Folder.READ_ONLY)
+          try f(folder, t, onlyIfNew)
+          finally scala.util.Try(folder.close(false))
         }
+      }
+    }
+  }
+
+  /**
+   * 開いたフォルダのメッセージ msgs を 50 通ずつ取り込む. onEach: 1通を終えるたび（取り込み・重複・失敗のどれでも. 結果つき）.
+   * onBatch: 50 通ごとの件数（取り込み, 重複, 失敗）.
+   */
+  private[mail] def importMessages(userId: UUID,
+                                   f: jakarta.mail.Folder,
+                                   msgs: Array[jakarta.mail.Message],
+                                   t: ImportTarget,
+                                   onlyIfNew: Boolean,
+                                   boxes: Boxes,
+                                   b: Bridge,
+                                   cancelled: () => Boolean)(onEach: (jakarta.mail.Message, ImportOutcome) => Unit,
+                                                             onBatch: (Int, Int, Int) => Unit): Unit = {
+    import jakarta.mail.*
+    def run[A](io: IO[A]): A = b.run(io)
+    msgs.grouped(50).foreach { batch =>
+      if !cancelled() then {
+        val fp = new FetchProfile()
+        fp.add(FetchProfile.Item.FLAGS); fp.add(FetchProfile.Item.SIZE);
+        fp.add(UIDFolder.FetchProfileItem.UID)
+        f.fetch(batch, fp)
+        var (ok, dup, bad) = (0, 0, 0)
+        try {
+          batch.foreach { m =>
+            val outcome =
+              if m.getSize > cfg.maxMessageBytes then ImportOutcome.TooLarge
+              else {
+                val out = new ByteArrayOutputStream(math.max(1024, m.getSize))
+                m.writeTo(out)
+                val p = Placement(List(t), m.isSet(Flags.Flag.SEEN), m.isSet(Flags.Flag.FLAGGED))
+                run(importOne(userId, out.toByteArray, boxes, p, Option(m.getReceivedDate).map(_.toInstant), onlyIfNew))
+              }
+            outcome match {
+              case ImportOutcome.Imported => ok += 1
+              case ImportOutcome.Duplicate => dup += 1
+              case _ => bad += 1
+            }
+            onEach(m, outcome)
+          }
+        } finally onBatch(ok, dup, bad)
+      }
     }
   }
 
@@ -384,7 +410,7 @@ final class Importer(mail: MailStore,
   }
 
   /** IMAP につないで f を呼ぶ。接続先は確かめた IP に固定する（名前を引き直させない＝DNS リバインディングの対策）。 */
-  private def withStore[A](src: ImapSource)(f: jakarta.mail.Store => A): A = {
+  private[mail] def withStore[A](src: ImapSource)(f: jakarta.mail.Store => A): A = {
     val ip = resolve(src.host).fold(e => throw new IllegalArgumentException(e), identity)
     // 143 は STARTTLS（必須）、それ以外は最初から TLS（993 など）
     val proto = if src.port == 143 then "imap" else "imaps"
@@ -414,6 +440,9 @@ final class Importer(mail: MailStore,
 }
 
 object Importer {
+
+  /** 画面に見せる取り込み元（user (host)）. */
+  def sourceLabel(s: ImapSource): String = s"${s.user} (${s.host})"
 
   /** 進まないまま接続が切れてよい回数（それを超えたら失敗にする）. */
   val MaxRetries = 8

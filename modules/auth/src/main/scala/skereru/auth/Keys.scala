@@ -40,6 +40,7 @@ object SecretContext {
   def userIntegration(userId: java.util.UUID, kind: String): String = of("user_integration", "secret", s"$userId:$kind")
   def domainDkim(id: java.util.UUID): String = of("domain", "dkim_private", id)
   def importJob(id: java.util.UUID): String = of("import_job", "secret", id)
+  def imapSync(id: java.util.UUID): String = of("imap_sync", "secret", id)
   def notifySecret(id: java.util.UUID): String = of("notify_target", "secret_enc", id)
   def notifyUrl(id: java.util.UUID): String = of("notify_target", "url_enc", id)
   def blobKey(id: Int): String = of("blob_key", "wrapped", id)

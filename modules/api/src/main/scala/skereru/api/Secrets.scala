@@ -17,6 +17,7 @@ object Secrets {
     SecretRewrap.Column("user_integration", "secret", List("user_id", "kind")),
     SecretRewrap.Column("domain", "dkim_private"),
     SecretRewrap.Column("import_job", "secret"),
+    SecretRewrap.Column("imap_sync", "secret"),
     SecretRewrap.Column("notify_target", "secret_enc"),
     // 保存したメッセージのデータの鍵（包み直すだけで、本文は書き直さない. skereru.storage.BlobKeys）
     SecretRewrap.Column("blob_key", "wrapped"),

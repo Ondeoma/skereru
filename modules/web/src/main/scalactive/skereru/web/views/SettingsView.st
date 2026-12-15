@@ -585,7 +585,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
         <p class="small"><b>Gmail の場合:</b> Google アカウントで2段階認証を有効にしてから
           <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">アプリ パスワード</a> を作り、下のパスワードに入力します（ふだんのパスワードでは入れません）。
           ラベルはフォルダとして取り込み、どのラベルもないメールは「アーカイブ」に入れます。</p>
-        <form @submit.prevent="startImap(s)">
+        <form class="stack-form" @submit.prevent="startImap(s)">
           <div class="row">
             <label class="grow">サーバー<input type="text" v-model="s.imHost" placeholder="imap.gmail.com" autocomplete="off"></label>
             <label>ポート<Combo :bind="Some(s.imPort)" :options='Opt.of(List("993" -> "993（SSL/TLS）", "143" -> "143（STARTTLS）"))' /></label>
@@ -597,6 +597,8 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
           <button type="submit" class="primary" :disabled="s.imBusy.busy">{{ if (s.imBusy.busy.v) "ログインを確かめています…" else "取り込みを始める" }}</button>
         </form>
       </section>
+
+      <ImapSyncs />
 
       <section class="panel">
         <h2>ファイルから取り込む（mbox・.eml）</h2>

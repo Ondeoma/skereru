@@ -148,6 +148,8 @@ object Main extends IOApp.Simple {
         imports = new ImportStore(xa)
         dmarc = new DmarcStore(xa)
         importer = new Importer(mail, imports, blobs, box, dns, cfg.mail, log, changes.publish)
+        imapSyncs = new ImapSyncStore(xa)
+        imapSyncer = new ImapSyncer(importer, imapSyncs, box, log, changes.publish)
         invites = new InviteService(mailSvc, users, domains, mail, delivery, box, http, cfg.skuakaUrl, cfg.mail)
         worker = new OutboundWorker(queue, blobs, new SmtpClient(cfg.mail, dns), delivery, cfg.mail, log)
         pushStore = new sbirds.push.PushStore(xa, Some(box))
@@ -197,6 +199,8 @@ object Main extends IOApp.Simple {
           skawau.fold(IO.never[Unit])(_.purgeLoop),
           // Gmail などからの IMAP の取り込み（待っているものを、どれかのノードが引き受ける）
           importer.loop(cfg.nodeId),
+          // IMAP の定期的な同期（時刻が来たものを、どれかのノードが引き受ける）
+          imapSyncer.loop(cfg.nodeId),
           // 予約送信（時刻が来たもの）とスヌーズ（時刻が来たもの）。行の取り合いは SKIP LOCKED で、どのノードでも動かしてよい
           Periodic.run(10.seconds, 2.seconds, ErrorCode.ScheduledSendFailed)(mailSvc.sendDue *> mailSvc.wakeSnoozed),
           Periodic.run(1.minute, 1.minute, ErrorCode.DomainRefreshFailed)(delivery.refreshDomains),
@@ -239,6 +243,7 @@ object Main extends IOApp.Simple {
             new AvatarRoutes(new AvatarStore(xa), sess).routes <+>
             new MailRoutes(mailSvc, mail, schedules, sess, cfg.api, changes).routes <+>
             new ImportRoutes(importer, imports, mail, blobs, sess).routes <+>
+            new ImapSyncRoutes(imapSyncer, imapSyncs, sess).routes <+>
             new InviteRoutes(invites, sess).routes <+>
             new AdminRoutes(adminSvc, users, domains, mail, queue, delivery, dmarc, sess).routes <+>
             new BlobKeyRoutes(blobRotation, cfg.encryptAtRest, users, sess).routes <+>

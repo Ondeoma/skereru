@@ -112,6 +112,38 @@ final class Delivery(mail: MailStore,
         "dkim" -> Delivery.word(res.auth.dkim),
         "dmarc" -> Delivery.word(res.auth.dmarc)
       )
+      out <- greylistAfterData(env, raw0, res).flatMap {
+        case Some(r) => IO.pure(r)
+        case None => accept(env, raw0, targets, userIds, res)
+      }
+    } yield out
+  }
+
+  /**
+   * DATA の後のグレイリスト（Greylist.Decision.Defer の宛先があるとき）. DKIM・DMARC で送信元を確かめられれば、
+   * その組み合わせを通ったものとして覚えて受け取る（None）. 確かめられなければ一時拒否する.
+   */
+  private def greylistAfterData(env: Envelope, raw0: Array[Byte], res: SpamFilter#Result): IO[Option[InboundResult]] =
+    if env.greylist.isEmpty then IO.pure(None)
+    else if Greylist.authenticated(res.auth) then queue.greylistPass(env.greylist).as(None)
+    else
+      queue.log(
+        "in",
+        "greylisted",
+        Some(env.ip.getHostAddress),
+        env.mailFrom,
+        env.rcpts,
+        raw0.length,
+        Some(res.verdict.score),
+        "初めての組み合わせで、DKIM・DMARC で送信元を確かめられなかったので一時拒否した"
+      ).handleError(_ => ()).as(Some(InboundResult.TempFail("451 4.7.1", "Greylisted, please try again later")))
+
+  private def accept(env: Envelope,
+                     raw0: Array[Byte],
+                     targets: List[(String, Option[Target])],
+                     userIds: List[UUID],
+                     res: SpamFilter#Result): IO[InboundResult] = {
+    for {
       out <- res.verdict.action match {
         case SpamAction.Reject =>
           Metrics.count("skereru.mail.rejected", "reason" -> Delivery.rejectReason(res.verdict)) *> queue.log(

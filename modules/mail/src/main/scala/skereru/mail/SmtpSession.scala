@@ -23,6 +23,9 @@ final class SmtpSession(conn: Conn,
   private var mailFrom: Option[String] = None
   private var spfPass: Option[Boolean] = None // グレイリストの鍵に使う（1 回の MAIL ごとに 1 回だけ調べる）
   private val rcpts = scala.collection.mutable.ListBuffer.empty[String]
+
+  /** グレイリストの判断を DATA の後に回した鍵（SPF は通ったが、記録で通っていない組み合わせ. Greylist.Decision.Defer）. */
+  private val deferred = scala.collection.mutable.ListBuffer.empty[String]
   private var errors = 0
   private var badRcpts = 0
 
@@ -73,7 +76,7 @@ final class SmtpSession(conn: Conn,
       }
   }
 
-  private def reset(): Unit = { mailFrom = None; spfPass = None; rcpts.clear() }
+  private def reset(): Unit = { mailFrom = None; spfPass = None; rcpts.clear(); deferred.clear() }
 
   private def hello(verb: String, name: String): Unit =
     if name.isEmpty then err("501 5.5.4 Syntax: EHLO hostname")
@@ -222,7 +225,8 @@ final class SmtpSession(conn: Conn,
                     }
                     reply("550 5.1.1 Recipient address rejected: User unknown")
                   case Some(_) =>
-                    if cfg.greylist && !greylisted(addr) then {
+                    val grey = if cfg.greylist then greylist(addr) else Greylist.Decision.Pass
+                    if grey == Greylist.Decision.Reject then {
                       b.run(queue.log(
                         "in",
                         "greylisted",
@@ -234,7 +238,10 @@ final class SmtpSession(conn: Conn,
                         "初めての組み合わせなので一時拒否した"
                       ).handleError(_ => ()))
                       reply("451 4.7.1 Greylisted, please try again later")
-                    } else { rcpts += addr; reply("250 2.1.5 OK") }
+                    } else {
+                      if grey == Greylist.Decision.Defer then deferred += greyKey(addr)
+                      rcpts += addr; reply("250 2.1.5 OK")
+                    }
                 }
             else {
               rcpts += addr
@@ -243,29 +250,38 @@ final class SmtpSession(conn: Conn,
           }
       }
 
+  /** 差出人のドメインの SPF が pass か（1 回の MAIL ごとに 1 回だけ調べる）. */
+  private def spf(): Boolean = spfPass.getOrElse {
+    val from = mailFrom.getOrElse("")
+    val r = from.nonEmpty &&
+      b.run(delivery.spfPasses(conn.clientIp, from, helo.getOrElse("")).handleError(_ => false))
+    spfPass = Some(r); r
+  }
+
   /**
-   * グレイリスト。通ってよければ true。
+   * グレイリストの鍵。
    * 差出人のドメインの SPF が pass なら（ドメインの組織ドメイン・宛先）の組で覚える。大手のメールサービスは再送のたびに
    * 送信元の IP の範囲が変わり、配信サービスは差出人のローカル部をメールごとに変えるので、IP や差出人そのものを鍵にすると
    * いつまでも通らないため。SPF が pass でなければ（送信元の /24・差出人・宛先）の組で覚える。
    */
-  private def greylisted(rcpt: String): Boolean = {
+  private def greyKey(rcpt: String): String = {
     val from = mailFrom.getOrElse("").toLowerCase
-    val pass = spfPass.getOrElse {
-      val r = from.nonEmpty &&
-        b.run(delivery.spfPasses(conn.clientIp, from, helo.getOrElse("")).handleError(_ => false))
-      spfPass = Some(r); r
-    }
-    val key =
-      if pass then s"spf:${OrgDomain.of(Address.domainOf(from))}|$rcpt"
-      else {
-        val ip = conn.clientIp match {
-          case a: java.net.Inet4Address => a.getAddress.take(3).map(_ & 0xff).mkString(".")
-          case a => a.getAddress.take(8).map(x => f"${x & 0xff}%02x").mkString
-        }
-        s"$ip|$from|$rcpt"
+    if spf() then s"spf:${OrgDomain.of(Address.domainOf(from))}|$rcpt"
+    else {
+      val ip = conn.clientIp match {
+        case a: java.net.Inet4Address => a.getAddress.take(3).map(_ & 0xff).mkString(".")
+        case a => a.getAddress.take(8).map(x => f"${x & 0xff}%02x").mkString
       }
-    b.run(queue.greylist(key, cfg.greylistDelaySecs))
+      s"$ip|$from|$rcpt"
+    }
+  }
+
+  /** グレイリストの判断（Greylist.decide. 記録は、飛ばすときは読まない）. */
+  private def greylist(rcpt: String): Greylist.Decision = {
+    val from = mailFrom.getOrElse("").toLowerCase
+    val trusted = from.nonEmpty &&
+      Greylist.trustedOrg(Address.domainOf(from), Address.domainOf(rcpt), cfg.protectedDomains, cfg.greylistSkipDomains)
+    Greylist.decide(spf(), trusted, b.run(queue.greylist(greyKey(rcpt), cfg.greylistDelaySecs)))
   }
 
   private def data(): Unit =
@@ -348,7 +364,15 @@ final class SmtpSession(conn: Conn,
 
   private def finish(raw: Array[Byte]): Unit = {
     val env =
-      Envelope(conn.clientIp, helo.getOrElse(""), mailFrom.getOrElse(""), rcpts.toList, conn.isTls, user.map(_.id))
+      Envelope(
+        conn.clientIp,
+        helo.getOrElse(""),
+        mailFrom.getOrElse(""),
+        rcpts.toList,
+        conn.isTls,
+        user.map(_.id),
+        deferred.toList
+      )
     // 1通ごとの受け取り（inbound・submit）は Delivery がスパンにする（このセッションのスパンの子）
     mode match {
       case SmtpMode.Mx =>

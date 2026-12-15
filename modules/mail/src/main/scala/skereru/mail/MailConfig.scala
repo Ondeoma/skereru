@@ -36,6 +36,8 @@ final case class MailConfig(
   protectedDomains: Set[String] = Set.empty,
   greylist: Boolean = false,
   greylistDelaySecs: Int = 60,
+  /** SPF が pass ならグレイリストをかけない差出人の組織ドメイン（GREYLIST_SKIP_DOMAINS. よくやりとりする相手など）. */
+  greylistSkipDomains: Set[String] = Set.empty,
   /** ClamAV（CLAMAV・CLAMAV_MAX_MB）。メールでは clamd につながらなくても受け取る（CLAMAV_ON_FAIL は見ない）。 */
   clamav: Option[sbirds.storage.ScanConfig] = None,
   relay: Option[RelayConfig] = None,

@@ -94,6 +94,8 @@ S3 互換ストレージに置いているときは、古いオブジェクト�
   `DNS_SERVERS` に自前のリゾルバー（unbound など）を指定するとよい。
 - グレイリスト（`GREYLIST=true`）で一時拒否したメールは、送受信の記録（`mail_log`）に `greylisted` として残る。
   同じ差出人・宛先の `delivered`・`junk` が後に続けば、再送されて受け取れている。
+  送信元を確かめられるメール（宛先と同じ組織・`PROTECTED_DOMAINS`・`GREYLIST_SKIP_DOMAINS` からで SPF が pass、または
+  DKIM・DMARC が pass）は遅らせない。よくやりとりする相手で遅れが気になるときは、`GREYLIST_SKIP_DOMAINS` に組織ドメインを足す。
 - ClamAV（`CLAMAV=host:port`）を使うと、ウイルスを含むメールを受信の時点で拒否する。調べるのは `CLAMAV_MAX_MB`（既定 100）までの大きさで、clamd につながらないときは調べずに受け取る（ログに残る）。
 - URIBL（`URIBL_ZONES`）は、本文のリンク先・差出人・返信先のドメインの評判を調べる。DNSBL と同じく利用条件を確認し、自前のリゾルバーから問い合わせる。
 - 取引先や銀行を装うメールが多いときは、そのドメインを `PROTECTED_DOMAINS` に足す（よく似たドメインからのメールに点が付く）。

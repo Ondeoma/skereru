@@ -81,20 +81,35 @@ final class QueueStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- グレイリスト
 
-  /** 初めての組み合わせなら false（一時拒否する）。delaySecs を過ぎて再送されたら通す。 */
+  /**
+   * 初めての組み合わせなら false（一時拒否する）。delaySecs を過ぎて再送されたら通す。
+   * 通ったものは、使うたびに last_seen を進める（1 日に 1 回だけ書く）. 使われなくなってから 60 日で消す（purgeGreylist）.
+   */
   def greylist(key: String, delaySecs: Int): IO[Boolean] = tx(
     sql"select first_seen, passed from greylist where key = $key".query[(Instant, Boolean)].option.flatMap {
       case None => sql"insert into greylist (key) values ($key) on conflict do nothing".update.run.as(false)
-      case Some((_, true)) => FC.pure(true)
+      case Some((_, true)) =>
+        sql"update greylist set last_seen = now() where key = $key and last_seen < now() - interval '1 day'"
+          .update.run.as(true)
       case Some((first, false)) =>
         if first.plusSeconds(delaySecs.toLong).isBefore(Instant.now()) then
-          sql"update greylist set passed = true where key = $key".update.run.as(true)
+          sql"update greylist set passed = true, last_seen = now() where key = $key".update.run.as(true)
         else FC.pure(false)
     }
   )
 
+  /** DATA の後に DKIM・DMARC で送信元を確かめられた組み合わせを、通ったものとして覚える（待たずに）. */
+  def greylistPass(keys: List[String]): IO[Unit] =
+    if keys.isEmpty then IO.unit
+    else
+      tx(
+        sql"""insert into greylist (key, passed) select k, true from unnest(${keys.distinct.toArray}::text[]) as k
+              on conflict (key) do update set passed = true, last_seen = now()""".update.run
+      ).void
+
+  /** 通ったもの: 最後に使ってから 60 日. 通っていないもの: 最初に断ってから 2 日（送り直してこなかった）. */
   def purgeGreylist(): IO[Int] = tx(
-    sql"delete from greylist where (passed and first_seen < now() - interval '60 days') or (not passed and first_seen < now() - interval '2 days')".update.run
+    sql"delete from greylist where (passed and last_seen < now() - interval '60 days') or (not passed and first_seen < now() - interval '2 days')".update.run
   )
 
   // ---------------------------------------------------------------- 送受信の記録

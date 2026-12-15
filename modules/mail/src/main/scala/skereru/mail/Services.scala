@@ -12,7 +12,9 @@ final case class Envelope(ip: InetAddress,
                           mailFrom: String,
                           rcpts: List[String],
                           tls: Boolean,
-                          authUser: Option[UUID])
+                          authUser: Option[UUID],
+                          /** グレイリストの判断を DATA の後に回した鍵（Greylist.Decision.Defer）. 送信元を確かめられなければ一時拒否する. */
+                          greylist: List[String] = Nil)
 
 enum InboundResult {
   case Accepted(

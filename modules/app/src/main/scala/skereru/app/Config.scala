@@ -161,6 +161,7 @@ object Config {
           protectedDomains = list("PROTECTED_DOMAINS").map(_.toLowerCase).toSet,
           greylist = bool("GREYLIST", false),
           greylistDelaySecs = int("GREYLIST_DELAY").getOrElse(60),
+          greylistSkipDomains = list("GREYLIST_SKIP_DOMAINS").map(_.toLowerCase).toSet,
           clamav = clamav,
           relay = relay,
           allowPlainAuth = bool("ALLOW_PLAIN_AUTH", false),

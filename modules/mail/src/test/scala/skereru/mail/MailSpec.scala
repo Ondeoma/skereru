@@ -389,6 +389,23 @@ class MailSpec extends sbirds.testkit.DbSuite("skereru") {
     } yield ()
   }
 
+  withEnv("グレイリストの記録: 初めては断り、待てば通す. DATA の後に確かめたものは、待たずに通す") { e =>
+    val k = s"spf:${UUID.randomUUID()}.example|bob@${e.domain}"
+    val k2 = s"spf:${UUID.randomUUID()}.example|bob@${e.domain}"
+    for {
+      first <- e.queue.greylist(k, 60)
+      again <- e.queue.greylist(k, 60)
+      waited <- e.queue.greylist(k, 0)
+      later <- e.queue.greylist(k, 60)
+      _ <- e.queue.greylistPass(List(k2, k2))
+      passed <- e.queue.greylist(k2, 60)
+      _ <- e.queue.greylistPass(Nil)
+    } yield {
+      assertEquals((first, again, waited, later), (false, false, true, true))
+      assert(passed, "DKIM・DMARC で確かめたものは、次から待たずに通す")
+    }
+  }
+
   withEnv("外への宛先は送信待ちに入る") { e =>
     for {
       _ <- send(e, "smtps", e.alice, List("someone@example.invalid"), "外へ", "out")

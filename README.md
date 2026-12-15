@@ -137,6 +137,7 @@ java -cp 'dist/lib/*' skereru.app.Main
 | `CLAMAV` / `GREYLIST` | ClamAV（`host:port`）・グレイリスト（`true`） |
 | `CLAMAV_MAX_MB` | ClamAV で調べるメッセージの大きさの上限（既定 100。clamd の `StreamMaxLength` 以下）。clamd につながらないときは調べずに受け取る |
 | `GREYLIST_DELAY` | グレイリストで、初めての送り手からの再送を受け付けるまでの秒数（既定 60） |
+| `GREYLIST_SKIP_DOMAINS` | SPF が pass ならグレイリストをかけない差出人の組織ドメイン（カンマ区切り。よくやりとりする取引先など）。宛先と同じ組織・`PROTECTED_DOMAINS` からのメールは、書かなくても飛ばす |
 | `RELAY_HOST` / `RELAY_PORT` / `RELAY_TLS` / `RELAY_USER` / `RELAY_PASSWORD` | 外への送信を中継するサーバー（未設定なら MX へ直接） |
 | `OUTBOUND_VERIFY_TLS` / `OUTBOUND_REQUIRE_TLS` | 外への送信で相手の証明書を確かめる・TLS を必須にする |
 | `OUTBOUND_ALLOW_PRIVATE` | `true` で、外への送信と IMAP の取り込みで社内のネットワーク（プライベートのアドレス）にもつなぐ（試験環境用。既定は断る。ループバック・リンクローカルは常に断る） |

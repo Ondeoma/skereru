@@ -22,7 +22,7 @@
 - `mailbox` は IMAP のメールボックスそのもの（`uidvalidity`・`uidnext`・`highest_modseq`）。特別な用途（受信トレイ・送信済み・下書き・迷惑メール・ゴミ箱・アーカイブ）は `special_use`。
 - `message` は「メールボックスの中の1通」。UID と MODSEQ はメールボックスの行を `update … returning` して払い出すので、複数ノードが同時に書いても重ならない。
   コピーは行を増やし、本体（`blob`）は共有する。
-- 本体は内容の HMAC を ID にして重複をまとめ、AES-256-GCM で暗号化して保存する。どこからも使われなくなった本体は1日後に消す
+- 本体は内容の HMAC を ID にして重複をまとめ、AES-256-GCM で暗号化して保存する（暗号化するのは本体だけ。`message` の検索用の本文などは平文。下の「秘密の値」を参照）。どこからも使われなくなった本体は1日後に消す
   （使うときに `created_at` を更新するので、消す直前に使われたものは残る）。
 - 使用量は `message` のトリガーで `app_user.used_bytes` に足し引きする。
 - スレッドは `References`・`In-Reply-To` の Message-ID で同じスレッドにまとめる。
@@ -172,7 +172,10 @@ URIBL に載ったリンク先・差出人のドメインは、それだけで�
     署名の鍵は、作ったときの応答でだけ返す。
 - 秘密の値（連携のトークン・DKIM の秘密鍵・IMAP の接続情報・通知先の署名の鍵と受信 Webhook の URL）は sbirds-lib の `SecretBox` の v2 で暗号化する
   （表・列・行の鍵を文脈にする. `SecretContext`）。起動のときに 1 台だけが、平文の受信 Webhook の URL を移し、前の形（v1）・前の鍵（`APP_SECRET_PREVIOUS`）の値を
-  今の鍵の v2 に書き直す（`Secrets`）。保存したメッセージはエンベロープ暗号化（`BlobKeys`・`BlobCrypto`）:
+  今の鍵の v2 に書き直す（`Secrets`）。保存したメッセージの本体（元のメール）はエンベロープ暗号化（`BlobKeys`・`BlobCrypto`）:
+  - 暗号化するのは本体だけ。検索と一覧のために取り出した `message` の `search_text`（本文の最大 50 万文字と添付から取り出した文字）・`preview`・`subject`・
+    `from_addr`・`from_name`・`to_addrs`・`cc_addrs` は平文で持つ（PGroonga で検索するため）。DB や DB の控えを読める人は本文を読めるので、
+    守れるのは本体の置き場（S3 互換のストレージ）だけが漏れたときに限る。DB と控えは、アクセス制御と控えの暗号化で守る。
   - 本文はデータの鍵（乱数）で AES-256-GCM で暗号化する。形式 `SK2` + 鍵の番号 + iv + 暗号文で、AAD は ID（本文の HMAC）。
   - データの鍵と ID の鍵は、`SecretBox` で包んで表 `blob_key` に持つ（文脈 `blob_key.wrapped:<id>`）。APP_SECRET の入れ替えは `Secrets` が包み直すだけで、本文は書き直さない。ID も変わらない。
   - 前の版の本文（`SK1`. 鍵は APP_SECRET から作っていた）は、この版で初めて起動したときに、今と前（`APP_SECRET_PREVIOUS`）の APP_SECRET から作った鍵を `legacy-enc`・`legacy-id` として登録して読む。

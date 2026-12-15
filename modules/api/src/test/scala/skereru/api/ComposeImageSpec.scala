@@ -22,10 +22,12 @@ class ComposeImageSpec extends ApiTestEnv {
 
   withEnv("本文の画像は cid: で参照する部品になり、添付とは分かれる. 下書きを開くと、本文と添付のアップロードに戻る") { e =>
     for {
-      who <- devLogin(e, "image-a", admin = true)
+      // 利用者は実行ごとに作る（同じ名前だと、前の実行のアップロードが残り、未送信のアップロードの上限に当たる）
+      who <- devLogin(e, s"image-${java.util.UUID.randomUUID().toString.take(8)}", admin = true)
       (uid, addr) <- sendable(e, who, "image")
-      img <- e.mailSvc.upload(uid, "図.png", "image/png", png).map(_.toOption.get)
-      pdf <- e.mailSvc.upload(uid, "見積書.pdf", "application/pdf", "pdf".getBytes).map(_.toOption.get)
+      img <- e.mailSvc.upload(uid, "図.png", "image/png", png).map(_.fold(x => fail(x.message), identity))
+      pdf <- e.mailSvc.upload(uid, "見積書.pdf", "application/pdf", "pdf".getBytes)
+        .map(_.fold(x => fail(x.message), identity))
       html = s"""<p>前<img src="${UploadDto.url(img.id)}" alt="図.png">後</p>"""
 
       dr <- call(

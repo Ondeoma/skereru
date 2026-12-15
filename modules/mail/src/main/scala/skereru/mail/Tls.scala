@@ -2,10 +2,8 @@ package skereru.mail
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
-import java.security.{KeyFactory, KeyStore, PrivateKey}
-import java.security.cert.{CertificateFactory, X509Certificate}
-import java.security.spec.PKCS8EncodedKeySpec
-import java.util.Base64
+import java.security.KeyStore
+import java.security.cert.X509Certificate
 import javax.net.ssl.{KeyManagerFactory, SSLContext, SSLSocket, TrustManager, X509TrustManager}
 import scala.jdk.CollectionConverters.*
 
@@ -33,62 +31,8 @@ object Tls {
       p.setNamedGroups(PostQuantumGroup +: gs.filterNot(_ == PostQuantumGroup))
     )
 
-  private def blocks(pem: String, kind: String): List[Array[Byte]] =
-    s"(?s)-----BEGIN $kind-----(.*?)-----END $kind-----".r.findAllMatchIn(pem).map(m =>
-      Base64.getMimeDecoder.decode(m.group(1))
-    ).toList
-
-  def fromPem(certPem: String, keyPem: String): SSLContext = {
-    val cf = CertificateFactory.getInstance("X.509")
-    val chain = blocks(certPem, "CERTIFICATE").map(b =>
-      cf.generateCertificate(new java.io.ByteArrayInputStream(b)).asInstanceOf[X509Certificate]
-    )
-    if chain.isEmpty then throw IllegalArgumentException("証明書（BEGIN CERTIFICATE）がありません")
-    val key: PrivateKey =
-      blocks(keyPem, "PRIVATE KEY").headOption.map(pkcs8)
-        .orElse(blocks(keyPem, "RSA PRIVATE KEY").headOption.map(pkcs1 => pkcs8(wrapPkcs1(pkcs1))))
-        .getOrElse(throw IllegalArgumentException(
-          "秘密鍵は PKCS#8（BEGIN PRIVATE KEY）か PKCS#1（BEGIN RSA PRIVATE KEY）にしてください"
-        ))
-    val ks = KeyStore.getInstance("PKCS12")
-    ks.load(null, null)
-    ks.setKeyEntry("tls", key, Array.emptyCharArray, chain.toArray[java.security.cert.Certificate])
-    context(ks, Array.emptyCharArray)
-  }
-
-  private def pkcs8(der: Array[Byte]): PrivateKey =
-    List("RSA", "EC", "Ed25519").view.flatMap(a =>
-      scala.util.Try(KeyFactory.getInstance(a).generatePrivate(new PKCS8EncodedKeySpec(der))).toOption
-    ).headOption
-      .getOrElse(throw IllegalArgumentException("秘密鍵を読めません"))
-
-  /** PKCS#1 の RSA 秘密鍵を PKCS#8 に包む。 */
-  private def wrapPkcs1(pkcs1: Array[Byte]): Array[Byte] = {
-    def tag(t: Int, c: Array[Byte]): Array[Byte] = {
-      val len = c.length
-      val l = if len < 128 then Array(len.toByte)
-      else { val b = BigInt(len).toByteArray.dropWhile(_ == 0); Array((0x80 | b.length).toByte) ++ b }
-      Array(t.toByte) ++ l ++ c
-    }
-    val algo = Array[Byte](
-      0x30,
-      0x0d,
-      0x06,
-      0x09,
-      0x2a,
-      0x86.toByte,
-      0x48,
-      0x86.toByte,
-      0xf7.toByte,
-      0x0d,
-      0x01,
-      0x01,
-      0x01,
-      0x05,
-      0x00
-    )
-    tag(0x30, Array[Byte](0x02, 0x01, 0x00) ++ algo ++ tag(0x04, pkcs1))
-  }
+  /** PEM の証明書（鎖）と秘密鍵から SSLContext を作る（sbirds-lib の ServerTls と同じ読み方）. */
+  def fromPem(certPem: String, keyPem: String): SSLContext = sbirds.http.ServerTls.sslContext(certPem, keyPem)
 
   private def context(ks: KeyStore, pass: Array[Char]): SSLContext = {
     val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm)

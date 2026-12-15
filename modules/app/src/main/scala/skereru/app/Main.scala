@@ -8,6 +8,7 @@ import doobie.implicits.*
 import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
+import sbirds.http.ServerTls.buildWithTls
 import sbirds.http.{
   BodyLimit,
   Errors,
@@ -278,7 +279,7 @@ object Main extends IOApp.Simple {
           .withShutdownTimeout(5.seconds)
           .withMaxHeaderSize(32 * 1024)
           .withHttpApp(httpApp)
-          .build
+          .buildWithTls
         _ <- Resource.eval(Log.println(
           s"[skereru] listening on :${cfg.port} (${cfg.api.publicUrl}), mail host ${cfg.mail.hostname}"
         ))

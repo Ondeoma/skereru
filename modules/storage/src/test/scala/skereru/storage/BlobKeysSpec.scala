@@ -18,11 +18,9 @@ class BlobKeysSpec extends FunSuite {
   private val now = "new-app-secret-0123456789-abcdefghijkl"
 
   private def withXa(body: Transactor[IO] => Unit): Unit =
-    sys.env.get("TEST_DATABASE_URL") match {
+    sbirds.testkit.DbSuite.config("skereru") match {
       case None => ()
-      case Some(url) =>
-        val user = sys.env.getOrElse("TEST_DATABASE_USER", "skereru")
-        val pass = sys.env.getOrElse("TEST_DATABASE_PASSWORD", "skereru")
+      case Some(sbirds.db.DbConfig(url, user, pass, _)) =>
         val schema = s"blob_key_${java.util.UUID.randomUUID().toString.replace("-", "")}"
         val base = Transactor.fromDriverManager[IO]("org.postgresql.Driver", url, user, pass, None)
         val sep = if url.contains("?") then "&" else "?"

@@ -1,10 +1,8 @@
 package skereru.mail
 
-import sbirds.db.*
 import cats.effect.*
 import jakarta.mail.*
 import jakarta.mail.internet.*
-import munit.CatsEffectSuite
 import skereru.auth.{AppPasswords, SecretBox}
 import skereru.core.*
 import skereru.db.*
@@ -16,15 +14,7 @@ import java.nio.charset.StandardCharsets
 import java.util.{Properties, UUID}
 
 /** SMTP・IMAP・POP3 の結合テスト。TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54370/skereru_test）。 */
-class MailSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "skereru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "skereru")
-    )
-  )
+class MailSpec extends sbirds.testkit.DbSuite("skereru") {
 
   private def freePort(): Int = {
     val s = new ServerSocket(0);
@@ -49,10 +39,8 @@ class MailSpec extends CatsEffectSuite {
 
   private val envFixture = ResourceSuiteLocalFixture(
     "env",
-    dbCfg.fold(Resource.eval(IO.raiseError[Env](new RuntimeException("no db")))) { c =>
+    xaResource.flatMap { xa =>
       for {
-        _ <- Resource.eval(Database.migrate(c))
-        xa <- Database.transactor(c)
         users = new UserStore(xa); domains = new DomainStore(xa); mail = new MailStore(xa); queue = new QueueStore(xa)
         cfg = MailConfig(
           hostname = "mx.test.local",
@@ -131,10 +119,9 @@ class MailSpec extends CatsEffectSuite {
     }
   )
 
-  override def munitFixtures = if dbCfg.isDefined then List(envFixture) else Nil
+  override protected def dbFixtures = List(envFixture)
 
-  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(envFixture()))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit = withDbFixture(name, envFixture)(body)
 
   private def props(e: Env): Properties = {
     val p = new Properties()

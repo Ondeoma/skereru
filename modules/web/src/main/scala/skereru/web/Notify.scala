@@ -8,7 +8,7 @@ import skereru.shared.*
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.scalajs.js
 
-/** 新着の通知: タブのタイトルの未読の数と、ブラウザの通知（この端末で有効にしたときだけ）. */
+/** 新着の通知: タブのタイトルの未読の数と、ブラウザの通知（この端末で有効にしたときだけ. プッシュ通知を受け取っている端末では出さない）. */
 object Notify {
   private val Key = "skereru.notify"
   private var lastUnread: Option[Int] = None
@@ -35,26 +35,38 @@ object Notify {
 
   def disable(): Unit = { scala.util.Try(dom.window.localStorage.removeItem(Key)); state := "off" }
 
-  /** 受信トレイの未読の数が変わったとき（メールボックスを読み直すたびに呼ぶ）. */
+  /**
+   * 受信トレイの未読の数が変わったとき（メールボックスを読み直すたびに呼ぶ）.
+   * この端末でプッシュ通知を受け取っていれば、そちらが知らせるので出さない. 開いているほかのタブとも二重に出さない.
+   */
   def inboxUnread(n: Int): Unit = {
     badge(n)
     val grew = lastUnread.exists(n > _)
     lastUnread = Some(n)
     if (grew && enabled && dom.document.visibilityState.toString != "visible")
       Store.special(SpecialUse.Inbox).foreach { b =>
-        Api.messages(Some(b.id), "", 0, 1).foreach(_.items.headOption.filterNot(_.seen).foreach { m =>
-          val n = js.Dynamic.newInstance(api)(
-            m.from.map(Fmt.addr).getOrElse("新しいメール"),
-            js.Dynamic.literal(
-              body = if (m.subject.isEmpty) "(件名なし)" else m.subject,
-              icon = "/favicon.svg",
-              tag = "skereru-new"
+        Pwa.state().filter(_ != "on").flatMap(_ => Api.messages(Some(b.id), "", 0, 1)).foreach(
+          _.items.headOption.filter(m => !m.seen && claim(m.id.toString)).foreach { m =>
+            val n = js.Dynamic.newInstance(api)(
+              m.from.map(Fmt.addr).getOrElse("新しいメール"),
+              js.Dynamic.literal(
+                body = if (m.subject.isEmpty) "(件名なし)" else m.subject,
+                icon = "/favicon.svg",
+                tag = "skereru-new"
+              )
             )
-          )
-          n.onclick = (() => { dom.window.focus(); Router.go(s"/m/${m.id}") }): js.Function0[Unit]
-        })
+            n.onclick = (() => { dom.window.focus(); Router.go(s"/m/${m.id}") }): js.Function0[Unit]
+          }
+        )
       }
   }
+
+  /** 同じメールの通知を、開いているほかのタブと二重に出さない（先に出したタブだけが出す. 最近の20件を覚える）. */
+  private def claim(id: String): Boolean = scala.util.Try {
+    val ls = dom.window.localStorage
+    val seen = Option(ls.getItem("skereru.notified")).getOrElse("").split(',').filter(_.nonEmpty).toList
+    !seen.contains(id) && { ls.setItem("skereru.notified", (id :: seen.take(19)).mkString(",")); true }
+  }.getOrElse(true)
 
   // ---------------------------------------------------------------- タブのタイトルの未読の数
 

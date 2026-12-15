@@ -412,7 +412,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
         <div class="field"><span>1ページの件数</span><Combo :bind="Some(s.pageSize)" :options='Opt.names(List("25", "50", "100", "200"))' /></div>
         <div class="field" title="送信を押してから、この時間のあいだは送信を取り消せます"><span>送信の取り消し</span>
           <Combo :bind="Some(s.undoSecs)" :options='Opt.of(List("0" -> "使わない（すぐ送る）", "5" -> "5 秒", "10" -> "10 秒", "20" -> "20 秒", "30" -> "30 秒"))' /></div>
-        <div class="field" title="この端末のブラウザで、画面を見ていないときに新しいメールを知らせます"><span>新着の通知（この端末）</span>
+        <div class="field" title="この端末のブラウザで、画面を見ていないときに新しいメールを知らせます（この端末でプッシュ通知を受け取っているときは、二重にならないようプッシュ通知だけで知らせます）"><span>新着の通知（この端末）</span>
           <button v-if="Notify.state.mapC(_ != &quot;on&quot;)" class="small" @click="Notify.enable()">有効にする（ブラウザが許可を求めます）</button>
           <button v-if="Notify.state.mapC(_ == &quot;on&quot;)" class="small" @click="Notify.disable()">無効にする</button></div>
         <div class="field" title="受信トレイに新しいメールが届いたとき、画面を閉じていてもこの端末に知らせます"><span>プッシュ通知（この端末）</span>

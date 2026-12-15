@@ -206,3 +206,10 @@ header a.logo { flex: none; text-decoration: none; }
 .tooltip { position: fixed; z-index: 1000; max-width: 280px; padding: .3rem .55rem; border-radius: 6px; font-size: .78rem; line-height: 1.4;
   background: var(--fg); color: var(--bg); box-shadow: var(--shadow); pointer-events: none; opacity: 0; transition: opacity .12s; white-space: normal; }
 .tooltip.on { opacity: 1; }
+
+/* 通知を許可してもらう案内（sbirds-lib の NotifyPrompt）. ヘッダーの下に出す.
+   部品の中の要素なので、App.st の scoped のスタイルでは効かない */
+.notify-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; padding: .55rem 1rem; background: var(--accent-weak); border-bottom: 1px solid var(--line); font-size: .88rem; }
+.notify-prompt::before { content: "🔔"; flex: none; }
+.notify-prompt-text { flex: 1 1 18rem; min-width: 0; }
+.notify-prompt button.small { padding: .3rem .8rem; }

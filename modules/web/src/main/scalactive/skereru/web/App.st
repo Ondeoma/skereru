@@ -123,6 +123,7 @@ def go(b: MailboxDto): Unit = { Store.nav := false; Router.go("/mail/" + Store.b
       </div>
     </div>
   </header>
+  <NotifyPrompt v-if="loggedIn" :prefs="Prefs" text="新しいメールが届いたら、通知でお知らせします。画面を開いていないときや、ブラウザを閉じているときも届きます。" />
   <div class="layout">
     <nav v-if="loggedIn" :class="navClass">
       <button class="compose" @click="Store.nav := false; Store.newMail()">✏️ 作成</button>
@@ -209,6 +210,8 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
 .menu a { padding: .5rem .7rem; border-radius: 6px; color: var(--fg); }
 .menu a:hover { background: var(--hover); text-decoration: none; }
 .who { padding: .5rem .7rem .7rem; border-bottom: 1px solid var(--line); margin-bottom: .3rem; }
+.notify-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem 1rem; background: var(--accent-weak); border-bottom: 1px solid var(--line); font-size: .88rem; }
+.notify-prompt-text { flex: 1 1 18rem; }
 .layout { display: flex; min-height: calc(100vh - var(--header)); }
 .side { width: var(--side-w, 248px); flex: none; padding: .7rem .5rem; position: sticky; top: var(--header); height: calc(100vh - var(--header)); overflow-y: auto;
   display: flex; flex-direction: column; gap: 1px; }

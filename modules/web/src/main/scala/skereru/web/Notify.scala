@@ -40,7 +40,7 @@ object Notify {
    * この端末でプッシュ通知を受け取っていれば、そちらが知らせるので出さない. 開いているほかのタブとも二重に出さない.
    */
   def inboxUnread(n: Int): Unit = {
-    badge(n)
+    sbirds.web.Badge.set(n)
     val grew = lastUnread.exists(n > _)
     lastUnread = Some(n)
     if (grew && enabled && dom.document.visibilityState.toString != "visible")
@@ -67,25 +67,4 @@ object Notify {
     val seen = Option(ls.getItem("skereru.notified")).getOrElse("").split(',').filter(_.nonEmpty).toList
     !seen.contains(id) && { ls.setItem("skereru.notified", (id :: seen.take(19)).mkString(",")); true }
   }.getOrElse(true)
-
-  // ---------------------------------------------------------------- タブのタイトルの未読の数
-
-  private var count = 0
-  private val Prefix = "^\\(\\d+\\) ".r
-
-  private def apply(): Unit = {
-    val base = Prefix.replaceFirstIn(dom.document.title, "")
-    val want = if (count > 0) s"($count) $base" else base
-    if (dom.document.title != want) dom.document.title = want
-  }
-
-  private def badge(n: Int): Unit = { count = n; apply() }
-
-  /** 画面がタイトルを変えたら、未読の数を付け直す. */
-  def install(): Unit = {
-    val obs = new dom.MutationObserver((_, _) => apply())
-    Option(dom.document.querySelector("title")).foreach(t =>
-      obs.observe(t, new dom.MutationObserverInit { childList = true; characterData = true; subtree = true })
-    )
-  }
 }

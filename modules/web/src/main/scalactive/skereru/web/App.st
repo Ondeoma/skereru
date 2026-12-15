@@ -31,7 +31,6 @@ def mounted(s: State): Unit = {
   Fallback.install(routes)
   SideWidth()
   Shortcuts.install()
-  Notify.install()
   // ユーザーのメニューは、メニューとボタンの外をクリックしたとき（v-click-outside）・Esc キーで閉じる
   useEventListener[dom.KeyboardEvent](dom.document, "keydown") { e => if (s.menu.v && e.key == "Escape") s.menu := false }
   Api.clientConfig().foreach(c => Store.config := Some(c))

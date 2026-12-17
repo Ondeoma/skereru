@@ -3,15 +3,21 @@ package skereru.api
 import cats.effect.*
 import org.http4s.*
 import org.typelevel.ci.CIString
-import sbirds.auth.Crypto
+import sbirds.auth.{Crypto, McpAccessTokens, McpGrant}
 import sbirds.http.{SessionAuthBase, SessionCookie}
 import skereru.auth.ApiKeys
 import skereru.db.*
+import skereru.shared.ApiScope
 
+import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.util.UUID
 
-/** 認証: Cookie のセッション、または `Authorization: Bearer <APIキー>`。 */
-final class SessionAuth(users: UserStore, cfg: ApiConfig)
+/**
+ * 認証: Cookie のセッション、`Authorization: Bearer <APIキー>`、または sruru が MCP 用に出したアクセストークン（JWT）。
+ * mcpTokens を渡すと、Claude Code などが OAuth で受け取ったトークンで MCP（とツールが呼ぶ REST）を使える。
+ */
+final class SessionAuth(users: UserStore, cfg: ApiConfig, mcp: Option[McpAccessTokens] = None)
   extends SessionAuthBase[AuthSession](
     new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl),
     ApiKeys.looksLike
@@ -32,6 +38,21 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig)
     users.findApiKey(hash, now).map(_.map { (u, gs, kid, scopes) =>
       val mcp = SessionAuthBase.mcp(req, "X-Skereru-Mcp")
       AuthSession(u, gs, isAdminForKey(u, gs, now), AuthVia.ApiKey(kid, scopes.toSet, mcp))
+    })
+
+  override protected def mcpTokens: Option[McpAccessTokens] = mcp
+
+  /**
+   * MCP のアクセストークンの持ち主: sub の利用者（一度 skereru にログインした人. 無効・IdP で止めた・エージェント専用アカウントは除く）。
+   * APIキーと同じ扱い（MCP 経由・スコープは read〈:write があれば write も〉. send・admin は付けない）。
+   * 管理者かは APIキーと同じく、グループによるものは最近ログインしているときだけ認める。
+   * キーの ID はクライアントごとに決まった値（クライアントの ID から作る）。
+   */
+  override protected def findOAuth(g: McpGrant, req: Request[IO]): IO[Option[AuthSession]] =
+    users.usableBySub(g.sub).map(_.map { (u, gs) =>
+      val scopes = Set(ApiScope.Read) ++ Option.when(g.canWrite)(ApiScope.Write)
+      val kid = UUID.nameUUIDFromBytes(("oauth:" + g.clientId).getBytes(StandardCharsets.UTF_8))
+      AuthSession(u, gs, isAdminForKey(u, gs, Instant.now()), AuthVia.ApiKey(kid, scopes, mcp = true))
     })
 
   protected def findSession(hash: Array[Byte], now: Instant): IO[Option[AuthSession]] =

@@ -242,6 +242,16 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa, SessionSql(
       })
   )
 
+  /**
+   * IdP の sub の、使える利用者と所属（無効・IdP で止めた・エージェント専用アカウントは除く）。MCP の OAuth のトークンの持ち主を引く。
+   * 開発用のログインの sub（`dev:`）は IdP が出さないので、ここで除かなくても当たらない。
+   */
+  def usableBySub(sub: String): IO[Option[(User, List[String])]] =
+    if AgentAccounts.isAgent(sub) then IO.pure(None)
+    else
+      tx((fr"select" ++ cols ++ fr"from app_user u where u.oidc_sub = $sub and" ++ UserStore.usable).query[User].option
+        .flatMap(_.traverse(u => groups(u.id).map(u -> _))))
+
   /** まだ使えるか（無効にされていない・IdP で止めていない）。つないだままの IMAP・SMTP・変更の通知で確かめ直す。 */
   def usable(id: UUID): IO[Boolean] =
     tx((fr"select true from app_user u where u.id = $id and" ++ UserStore.usable).query[Boolean].option)

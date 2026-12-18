@@ -108,6 +108,7 @@ def go(b: MailboxDto): Unit = { Store.nav := false; Router.go("/mail/" + Store.b
     <div class="spacer"></div>
     <!-- RouterLink には title を付けられないので、普通のリンクにする -->
     <a v-if="loggedIn" href="/settings" class="icon hide-sp" title="設定（署名・自動返信・メールソフト・APIキー）" @click.prevent="Router.go(&quot;/settings&quot;)">⚙️</a>
+    <AppSwitcher />
     <div v-if="loggedIn" class="me" v-click-outside="if (s.menu.v) s.menu := false">
       <!-- ログイン中のメインのアドレスを、ヘッダーで常に見えるようにする（どのアカウントで操作しているか分かるように） -->
       <button class="ghost me-btn" @click="s.menu := !s.menu.v" :title="meTip">

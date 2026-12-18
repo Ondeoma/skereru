@@ -313,7 +313,7 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
     <div class="foot">
       <button class="primary send" :disabled="s.sending" title="送信（送ったあと、少しの間は取り消せます）" @click="send(s, props)">{{ sendLabel(s) }}</button>
       <button class="ghost" :disabled="s.sending" title="日時を指定して送信" @click="sendLater(s, props)">⏰</button>
-      <label class="btn ghost" title="ファイルを添付（画像でないファイルは、本文にドロップしても添付できます）">📎<input type="file" multiple class="hidden" @change="attach(s, event)"></label>
+      <label class="btn ghost" title="ファイルを添付する（種類を問いません。本文にドロップしても添付できます）" aria-label="ファイルを添付する">📎<input type="file" multiple class="hidden" @change="attach(s, event)"></label>
       <button v-if="Store.skakapoReady" class="ghost" title="AI で下書き（要点から本文を作る）" @click="toggleAssist(s)">✨</button>
       <button v-if="Store.skawauReady" class="ghost" :title='AppNames.of("skawau").mapC(n => n + " のファイルを添付する・リンクを入れる")' @click="s.picker := true">☁️</button>
       <span class="grow"></span>

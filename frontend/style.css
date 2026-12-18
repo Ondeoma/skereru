@@ -88,8 +88,8 @@ button:disabled { opacity: .5; cursor: default; }
 button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover { filter: brightness(1.08); }
 button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
-button.ghost { border-color: transparent; background: transparent; }
-button.ghost:hover { background: var(--hover); }
+button.ghost, .btn.ghost { border-color: transparent; background: transparent; }
+button.ghost:hover, .btn.ghost:hover { background: var(--hover); }
 button.small, .btn.small { font-size: .8rem; padding: .15rem .5rem; }
 
 input, select, textarea {

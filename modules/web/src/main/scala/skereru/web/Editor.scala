@@ -87,6 +87,7 @@ object Editor {
   /**
    * onFiles: 本文にドロップされた、画像でないファイル（添付する）.
    * onImages: 本文にドロップ・貼り付けした画像と、🖼 ボタンで選んだ画像（本文のカーソルの位置に入れる）.
+   * 📎 ボタンで選んだファイルは、種類を問わず onFiles に渡す（添付. 画像も本文には入れない）.
    */
   def create(el: dom.Element,
              html: String,
@@ -126,7 +127,15 @@ object Editor {
         bar.append(b)
         (b, active)
     }
-    bar.append(imageButton(onImages))
+    bar.append(
+      fileButton(
+        "🖼",
+        "画像を本文に入れる（本文に画像をドロップ・貼り付けしても入れられます）",
+        Some("image/png,image/jpeg,image/gif,image/webp"),
+        onImages
+      ),
+      fileButton("📎", "ファイルを添付する（種類を問いません。本文にドロップしても添付できます）", None, onFiles)
+    )
     refresh = () =>
       made.foreach((b, active) => b.classList.toggle("on", active(t)))
 
@@ -141,11 +150,14 @@ object Editor {
     new EditorHandle(t, wrap)
   }
 
-  /** 🖼 ボタン（画像を選んで、本文のカーソルの位置に入れる）. */
-  private def imageButton(onImages: List[dom.File] => Unit): dom.Element = {
+  /** ファイルを選ぶボタン（🖼: 画像を本文に入れる・📎: 種類を問わず添付する）. accept が無ければ、どの種類でも選べる. */
+  private def fileButton(label: String,
+                         title: String,
+                         accept: Option[String],
+                         onPick: List[dom.File] => Unit): dom.Element = {
     val input = dom.document.createElement("input").asInstanceOf[dom.HTMLInputElement]
     input.`type` = "file"
-    input.accept = "image/png,image/jpeg,image/gif,image/webp"
+    accept.foreach(input.accept = _)
     input.multiple = true
     input.className = "hidden"
     input.addEventListener(
@@ -153,13 +165,14 @@ object Editor {
       (_: dom.Event) => {
         val fs = Option(input.files).map(l => (0 until l.length).map(l(_)).toList).getOrElse(Nil)
         input.value = ""
-        if (fs.nonEmpty) onImages(fs)
+        if (fs.nonEmpty) onPick(fs)
       }
     )
     val b = dom.document.createElement("button").asInstanceOf[dom.HTMLButtonElement]
     b.`type` = "button"
-    b.textContent = "🖼"
-    b.title = "画像を本文に入れる（本文に画像をドロップ・貼り付けしても入れられます）"
+    b.textContent = label
+    b.title = title
+    b.setAttribute("aria-label", title)
     // ボタンを押してもエディタの選択（カーソルの位置）を保つ
     b.addEventListener("mousedown", (ev: dom.MouseEvent) => ev.preventDefault())
     b.addEventListener("click", (_: dom.MouseEvent) => input.click())

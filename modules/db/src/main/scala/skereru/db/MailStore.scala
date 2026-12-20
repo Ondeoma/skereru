@@ -281,17 +281,22 @@ final class MailStore(xa: Transactor[IO]) extends TxStore(xa) {
           (first, ms) = alloc
           pairs = src.zipWithIndex.map((u, i) => (u, first + i))
           _ <- pairs.traverse_ {
+            // 移動は行を付け替える（id を変えない. 画面の「元に戻す」が、移した後の同じ id で戻せるように）.
+            // 移動元からは UID が消えるので、IMAP からは複製と同じに見える. スヌーズは、複製と同じく外す
             (u, nu) =>
-              sql"""insert into message (id, user_id, mailbox_id, uid, modseq, blob_id, size, internal_date, flags, subject, from_addr, from_name, to_addrs, cc_addrs,
+              if move then
+                sql"""update message set mailbox_id = $to, uid = $nu, modseq = $ms,
+                    flags = array(select unnest(flags) except select '\Deleted'), snoozed_until = null
+                  where mailbox_id = $from and uid = $u""".update.run
+              else
+                sql"""insert into message (id, user_id, mailbox_id, uid, modseq, blob_id, size, internal_date, flags, subject, from_addr, from_name, to_addrs, cc_addrs,
                     sent_at, message_id, in_reply_to, thread_id, has_attachments, preview, search_text, spam_score, spam_report, auth_results)
                   select ${UUID.randomUUID()}, user_id, $to, $nu, $ms, blob_id, size, internal_date,
                     array(select unnest(flags) except select '\Deleted'), subject, from_addr, from_name, to_addrs, cc_addrs,
                     sent_at, message_id, in_reply_to, thread_id, has_attachments, preview, search_text, spam_score, spam_report, auth_results
                   from message where mailbox_id = $from and uid = $u""".update.run
           }
-          _ <- if move then
-            bumpModseq(from) *> sql"delete from message where mailbox_id = $from and uid = any($src)".update.run.void
-          else FC.unit
+          _ <- if move then bumpModseq(from) else FC.unit
         } yield pairs
     } yield res
 

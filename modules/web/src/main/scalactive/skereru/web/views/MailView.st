@@ -173,7 +173,8 @@ def wideText(s: State) = computed {
 
 def act(s: State, r: UpdateMessagesReq, msg: String, undo: Option[UpdateMessagesReq] = None): Unit =
   Toasts.report(Api.update(r)) { n =>
-    clearSel(s)
+    // 操作したメールだけ選択から外す（スワイプで 1 通を操作したときに、ほかの選択を残す）
+    if (r.ids.map(_.toString).toSet == s.selected.v.toSet) clearSel(s) else s.selected := s.selected.v.filterNot(id => r.ids.exists(_.toString == id))
     Toasts.show(s"${n.count} 件を$msg", action = undo.map(u => "元に戻す" -> (() => Toasts.report(Api.update(u))(_ => Store.changed()))), ms = undo.map(_ => 8000))
     Store.changed()
   }
@@ -183,19 +184,31 @@ def markRead(s: State, read: Boolean): Unit = act(s, UpdateMessagesReq.of(ids(s)
 def snooze(s: State): Unit = Store.snooze(ids(s))(() => clearSel(s))
 def unsnooze(s: State): Unit = { Store.unsnooze(ids(s)); clearSel(s) }
 
-def archive(s: State): Unit = Store.special(SpecialUse.Archive).foreach { a =>
+/** アーカイブする（t は対象. 省くと選んだメール）. */
+def archive(s: State, t: List[UUID] = Nil): Unit = Store.special(SpecialUse.Archive).foreach { a =>
+  val x = if (t.isEmpty) ids(s) else t
   val from = box.v.map(_.id)
-  act(s, UpdateMessagesReq.of(ids(s)).copy(moveTo = Some(a.id)), "アーカイブしました", from.map(f => UpdateMessagesReq.of(ids(s)).copy(moveTo = Some(f))))
+  act(s, UpdateMessagesReq.of(x).copy(moveTo = Some(a.id)), "アーカイブしました", from.map(f => UpdateMessagesReq.of(x).copy(moveTo = Some(f))))
 }
 /** 削除のボタンのヒント（ゴミ箱では完全に削除になる）. */
 def deleteTip = inTrash.mapC(t => if (t) "完全に削除（元に戻せません）" else "削除（ゴミ箱へ移します）")
 
-def remove(s: State): Unit =
-  if (inTrash.v) Dialog.confirm(s"${s.selected.v.size} 件を完全に削除しますか？（元に戻せません）", "完全に削除") { act(s, UpdateMessagesReq.of(ids(s)).copy(delete = Some(true)), "完全に削除しました") }
+/** 削除する（ゴミ箱・迷惑メールでは完全に削除. t は対象. 省くと選んだメール）. */
+def remove(s: State, t: List[UUID] = Nil): Unit = {
+  val x = if (t.isEmpty) ids(s) else t
+  if (inTrash.v) Dialog.confirm(s"${x.size} 件を完全に削除しますか？（元に戻せません）", "完全に削除") { act(s, UpdateMessagesReq.of(x).copy(delete = Some(true)), "完全に削除しました") }
   else {
     val from = box.v.map(_.id)
-    act(s, UpdateMessagesReq.of(ids(s)).copy(delete = Some(true)), "ゴミ箱へ移動しました", from.map(f => UpdateMessagesReq.of(ids(s)).copy(moveTo = Some(f))))
+    act(s, UpdateMessagesReq.of(x).copy(delete = Some(true)), "ゴミ箱へ移動しました", from.map(f => UpdateMessagesReq.of(x).copy(moveTo = Some(f))))
   }
+}
+
+// ---------------------------------------------------------------- スワイプ（スマホ）
+
+/** 行を押した: 右へスワイプでアーカイブ（ゴミ箱・迷惑メールではしない）、左へスワイプで削除. */
+def swipe(s: State, m: MessageSummaryDto, e: dom.Event): Unit =
+  Swipe.start(e, left = Some(() => remove(s, List(m.id))), right = Option.when(!inTrash.v)(() => archive(s, List(m.id))))
+def swipeTip = inTrash.mapC(t => if (t) "完全に削除" else "削除")
 def spam(s: State, yes: Boolean): Unit = act(s, UpdateMessagesReq.of(ids(s)).copy(spam = Some(yes)), if (yes) "迷惑メールとして報告しました" else "迷惑メールではないと報告しました")
 def move(s: State): Unit = {
   val choices = Store.mailboxes.v.filterNot(b => box.v.exists(_.id == b.id)).map(b => b.id.toString -> Store.boxLabel(b))
@@ -348,7 +361,9 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
     <h1 class="title only-sp">{{ title }}</h1>
     <div :class="splitClass">
     <div class="list">
-      <div v-for="m in s.list" :key="m.id" :class="rowClassAt(s, m)" @click="open(s, m)">
+      <div v-for="m in s.list" :key="m.id" class="swipe">
+      <span class="sw sw-r">🗄 アーカイブ</span><span class="sw sw-l">🗑 {{ swipeTip }}</span>
+      <div :class="rowClassAt(s, m)" @pointerdown="swipe(s, m, event)" @click="if (!Swipe.justSwiped()) open(s, m)">
         <span class="cell" @click.stop="()"><input type="checkbox" title="選ぶ（まとめて操作する）" :checked="isSel(s, m.id.toString)" @click="check(s, m.id.toString, event)"></span>
         <button :class='if (m.flagged) "ghost star on" else "ghost star"' :title='if (m.flagged) "スターを外す" else "スターを付ける（あとで見返す印）"' @click.stop="star(s, m)">{{ if (m.flagged) "★" else "☆" }}</button>
         <span class="from">{{ who(m) }}<span v-if="m.threadCount > 1" class="n">{{ m.threadCount }}</span></span>
@@ -358,6 +373,7 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
         </span>
         <span class="clip">{{ if (m.hasAttachments) "📎" else "" }}</span>
         <span class="date">{{ Fmt.short(m.date) }}</span>
+      </div>
       </div>
       <p v-if="isEmpty(s)" class="empty">メッセージはありません</p>
       <p v-if="s.loading" class="empty">読み込み中…</p>
@@ -371,6 +387,15 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 </template>
 
 <style scoped>
+/* スワイプ: 行の下に、操作の色と名前を敷く（向きは Swipe が data-dir に入れる） */
+.swipe { position: relative; }
+.swipe[data-dir] { overflow: hidden; }
+.swipe .sw { position: absolute; top: 0; bottom: 0; display: none; align-items: center; padding: 0 1.2rem; color: #fff; font-weight: 600; font-size: .9rem; }
+.swipe .sw-r { left: 0; right: 0; background: #1e8e3e; }
+.swipe .sw-l { left: 0; right: 0; justify-content: flex-end; background: var(--danger); }
+.swipe[data-dir="right"] .sw-r, .swipe[data-dir="left"] .sw-l { display: flex; opacity: .6; }
+.swipe.armed .sw { opacity: 1; }
+.row { position: relative; touch-action: pan-y; }
 .row.cursor { box-shadow: inset 3px 0 0 var(--accent); background: var(--hover); }
 .row.open { --row: var(--accent-weak); }
 .chips { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; padding: .45rem .9rem; border-bottom: 1px solid var(--line); }

@@ -257,7 +257,8 @@ final class MeRoutes(users: UserStore,
       q._1,
       q._2,
       s.viaString,
-      s.scopes.toList.sorted
+      s.scopes.toList.sorted,
+      avatarSynced = sbirds.db.IdpAvatar.synced
     )
 
   private def validSettings(x: MailSettingsDto): Either[String, MailSettingsDto] = {

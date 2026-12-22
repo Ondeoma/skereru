@@ -17,7 +17,8 @@ import java.util.UUID
 /** ユーザー・グループ・セッション・ログイン途中の状態・アプリパスワード・APIキー・総当たり対策・監査ログ・宛先の候補。 */
 final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa, SessionSql(stateMinutes = 10)) {
 
-  private val cols = fr"u.id, u.oidc_sub, u.name, u.email," ++ AvatarStore.url("u") ++
+  // アイコンの URL は連携の有無で変わるので、使うたびに組む（def）
+  private def cols = fr"u.id, u.oidc_sub, u.name, u.email," ++ AvatarStore.url("u") ++
     fr", u.is_admin, u.disabled, u.timezone, u.quota_bytes, u.used_bytes, u.created_at, u.last_login_at," ++
     fr"u.idp_revoked_at is not null"
 

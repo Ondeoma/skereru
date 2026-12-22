@@ -6,11 +6,18 @@ import skereru.core.ErrorCode
 
 import cats.effect.*
 import org.http4s.*
-import skereru.db.AvatarStore
+import sbirds.http.AvatarSync
+import sbirds.shared.LibErrorCode
+import skereru.db.{AgentAccounts, AuthSession, AvatarStore}
 import skereru.shared.AvatarImage
 
-/** 自分のアイコンの保存・削除と、アイコンの画像. 保存しなければ IdP（sruru など）の画像を使う. */
-final class AvatarRoutes(avatars: AvatarStore, val sessions: SessionAuth) extends RouteSupport {
+/**
+ * 自分のアイコンの保存・削除と、アイコンの画像. 保存しなければ IdP（sruru など）の画像を使う.
+ * アイコンを sruru と連携しているあいだ（avatarSync.enabled）は、このサービスには保存せず sruru に送る（外すのも sruru）.
+ * 保存してあるアイコンには触らない（連携をやめれば、また出る）.
+ */
+final class AvatarRoutes(avatars: AvatarStore, avatarSync: AvatarSync, val sessions: SessionAuth)
+  extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     // 画像そのもの（PNG・JPEG・GIF・WebP、1MB まで）を本文にして送る. 種類は先頭のバイトで確かめる
@@ -22,16 +29,41 @@ final class AvatarRoutes(avatars: AvatarStore, val sessions: SessionAuth) extend
   private def putMeAvatar(req: Request[IO]): IO[Response[IO]] =
     authed(req) { s =>
       withImage(req, AvatarImage.MaxBytes, ErrorCode.AvatarTooLarge, ErrorCode.AvatarTypeUnsupported)((ct, data) =>
-        avatars.save(s.user.id, ct, data) *> NoContent()
+        if avatarSync.enabled then
+          synced(s)(sub =>
+            avatarSync.upload(sub, data, ct).flatMap {
+              case Left(e) => err(LibErrorCode.AvatarSyncUploadFailed, e)
+              case Right(_) => IO.realTimeInstant.flatMap(avatars.bustIdp(s.user.id, _)) *> NoContent()
+            }
+          )
+        else avatars.save(s.user.id, ct, data) *> NoContent()
       )
     }
 
   private def deleteMeAvatar(req: Request[IO]): IO[Response[IO]] =
-    authed(req)(s => avatars.delete(s.user.id) *> NoContent())
+    authed(req) { s =>
+      if avatarSync.enabled then
+        synced(s)(sub =>
+          avatarSync.remove(sub).flatMap {
+            case Left(e) => err(LibErrorCode.AvatarSyncUploadFailed, e)
+            case Right(_) => IO.realTimeInstant.flatMap(avatars.bustIdp(s.user.id, _)) *> NoContent()
+          }
+        )
+      else avatars.delete(s.user.id) *> NoContent()
+    }
 
   private def getUserAvatar(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req) { _ =>
       avatars.find(id).flatMap(imageOr(_, ErrorCode.AvatarNotFound))
     }
 
+  /**
+   * 連携中に、sruru の利用者（sub）として f を行う. sruru にいない人（エージェント専用アカウント・管理者が作って未ログインの人）は断る
+   * （ここに保存しても、連携中は表示に使わないので、変わらないまま成功したように見えてしまうため）.
+   */
+  private def synced(s: AuthSession)(f: String => IO[Response[IO]]): IO[Response[IO]] =
+    s.user.oidcSub.filterNot(AgentAccounts.isAgent(_: String)) match {
+      case Some(sub) => f(sub)
+      case None => err(ErrorCode.AvatarSyncNoAccount)
+    }
 }

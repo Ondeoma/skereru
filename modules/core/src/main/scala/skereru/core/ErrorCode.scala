@@ -66,6 +66,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case AvatarTooLarge extends ErrorCode("SKERERU-3001", 413, "画像は1MBまでにしてください")
   case AvatarTypeUnsupported extends ErrorCode("SKERERU-3002", 415, "PNG・JPEG・GIF・WebP の画像を選んでください")
   case AvatarNotFound extends ErrorCode("SKERERU-3003", 404, "アイコンがありません")
+  case AvatarSyncNoAccount extends ErrorCode("SKERERU-3004", 400, "アイコンは sruru と連携しています。sruru のアカウントがないため変えられません")
   case PushServiceNotAllowed extends ErrorCode("SKERERU-3011", 400, "このプッシュのサービスには送れません")
   case PushSubscriptionInvalid extends ErrorCode("SKERERU-3012", 400, "購読の内容が正しくありません")
   case RuleForwardNeedsSend extends ErrorCode("SKERERU-3021", 403, "転送を含む規則には send のスコープが必要です")

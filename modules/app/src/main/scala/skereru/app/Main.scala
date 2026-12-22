@@ -108,6 +108,8 @@ object Main extends IOApp.Simple {
         // ログインと、IdP（sruru）で使えなくなった利用者を止める仕組み（知らせの署名・1 日 1 回の照らし合わせ）で同じものを使う
         oidc <- Resource.eval(cfg.oidc.traverse(o => OidcClient.create(o.config, http)))
         idpEvents = new IdpUserEvents(users)
+        // アイコンの sruru との連携（sruru のアプリの設定を定期的に読む. OIDC なしなら常に無効）
+        avatarSync = new sbirds.http.AvatarSync(new sbirds.auth.IdpDirectory(http, cfg.oidc.map(_.config)))
         tls <- Resource.eval(IO.blocking(new TlsHolder(
           cfg.tlsCert.map(Paths.get(_)),
           cfg.tlsKey.map(Paths.get(_)),
@@ -185,6 +187,8 @@ object Main extends IOApp.Simple {
         _ <- MailServers.start(MailServers.Deps(cfg.mail, Some(tls), delivery, mailAuth, mail, blobs, queue, dns, log))
         loops = List[IO[Unit]](
           UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs),
+          // 表示の URL は読むたびに SQL で組むので、切り替えのときに書き換えるものはない
+          avatarSync.poll()(),
           // 保存した連携のトークンが、連携を始めた利用者のものかを確かめる（別のアカウントで許可されたものを消す）
           sbirds.links.LinkAccountCheck.run(
             List(stuiLink, skawauLink, skakapoLink).flatten,
@@ -242,7 +246,7 @@ object Main extends IOApp.Simple {
             new AuthRoutes(oidc, users, adminSvc, sess, cfg.api, cfg.mail, cfg.oidc.exists(_.trustEmail)).routes <+>
             new OAuthRoutes(new OAuthStore(xa), users, sess, cfg.api).routes <+>
             new MeRoutes(users, domains, mail, queue, sess, cfg.mail, notifyStore).routes <+>
-            new AvatarRoutes(new AvatarStore(xa), sess).routes <+>
+            new AvatarRoutes(new AvatarStore(xa), avatarSync, sess).routes <+>
             new MailRoutes(mailSvc, mail, schedules, sess, cfg.api, changes).routes <+>
             new ImportRoutes(importer, imports, mail, blobs, sess).routes <+>
             new ImapSyncRoutes(imapSyncer, imapSyncs, sess).routes <+>

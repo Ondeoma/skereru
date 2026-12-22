@@ -194,7 +194,9 @@ final case class MeDto(id: UUID,
                        usedBytes: Long,
                        via: String,
                        scopes: List[String],
-                       appNames: Map[String, String] = Map.empty) derives Encoder.AsObject, Decoder
+                       appNames: Map[String, String] = Map.empty,
+                       /** アイコンを sruru と連携している（変えると sruru とほかのサービスのアイコンも変わる）. */
+                       avatarSynced: Boolean = false) derives Encoder.AsObject, Decoder
 
 final case class UpdateMeReq(name: Option[String], timezone: Option[String]) derives Encoder.AsObject, Decoder
 

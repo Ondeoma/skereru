@@ -36,7 +36,9 @@ abstract class ApiTestEnv extends sbirds.testkit.DbSuite("skereru") {
                        box: SecretBox,
                        mailSvc: MailService,
                        skakapo: FakeSkakapo,
-                       xa: doobie.Transactor[IO])
+                       xa: doobie.Transactor[IO],
+                       /** sruru に送ったアイコンの要求（メソッドと sub）. アイコンの連携の試験で使う. */
+                       avatarCalls: java.util.concurrent.ConcurrentLinkedQueue[(Method, String)])
 
   private val secret = "test-app-secret-0123456789-abcdefghij"
 
@@ -116,7 +118,17 @@ abstract class ApiTestEnv extends sbirds.testkit.DbSuite("skereru") {
           tokens,
           box
         )
+        // アイコンの連携の相手（sruru の /api/directory/avatar の代わり. 受けた要求を貯めて 204 を返す）
+        val avatarCalls = new java.util.concurrent.ConcurrentLinkedQueue[(Method, String)]()
+        val fakeIdp = HttpApp[IO](r =>
+          IO(avatarCalls.add(r.method -> r.uri.query.params.getOrElse("sub", ""))).as(Response[IO](Status.NoContent))
+        )
+        val avatarSync = new sbirds.http.AvatarSync(new sbirds.auth.IdpDirectory(
+          org.http4s.client.Client.fromHttpApp(fakeIdp),
+          Some(sbirds.auth.OidcConfig("http://idp.test", "skereru", "secret", "http://localhost/auth/callback"))
+        ))
         val rest = new AuthRoutes(None, users, adminSvc, sess, cfg, mcfg).routes <+>
+          new AvatarRoutes(new AvatarStore(xa), avatarSync, sess).routes <+>
           new OAuthRoutes(new OAuthStore(xa), users, sess, cfg).routes <+>
           new MeRoutes(users, domains, mail, queue, sess, mcfg, notifyStore).routes <+>
           new SkawauRoutes(Some(skawauSvc), sess).routes <+>
@@ -137,7 +149,8 @@ abstract class ApiTestEnv extends sbirds.testkit.DbSuite("skereru") {
           box,
           mailSvc,
           skakapo,
-          xa
+          xa,
+          avatarCalls
         )
       }
     }

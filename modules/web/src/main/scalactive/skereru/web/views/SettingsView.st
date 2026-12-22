@@ -106,8 +106,10 @@ def save(s: State): Unit = {
 
 def myName = Store.me.mapC(_.map(_.name).getOrElse(""))
 def myPicture = Store.me.mapC(_.flatMap(_.avatarUrl))
-/** このサービスに保存したアイコンがあるか（なければ IdP の画像か、名前の1文字目）. */
-def uploaded = Store.me.mapC(_.exists(_.avatarUrl.exists(_.startsWith("/api/users/"))))
+/** アイコンを sruru と連携しているか（変えると sruru のアイコンが変わる）. */
+def avatarSynced = Store.me.mapC(_.exists(_.avatarSynced))
+/** このサービスに保存したアイコンがあるか（なければ IdP の画像か、名前の1文字目）. 連携中は sruru のアイコンがある前提で消せるようにする. */
+def uploaded = Store.me.mapC(_.exists(m => m.avatarSynced || m.avatarUrl.exists(_.startsWith("/api/users/"))))
 
 /** アイコンの画像を選んだとき（正方形に切り抜いて 256×256 にして送る）. */
 def pickAvatar(e: dom.Event): Unit = Dom.takeFiles(e).headOption.foreach { f =>
@@ -116,7 +118,9 @@ def pickAvatar(e: dom.Event): Unit = Dom.takeFiles(e).headOption.foreach { f =>
 }
 
 def removeAvatar(): Unit =
-  Dialog.confirm("保存したアイコンを消しますか？（ログインの仕組みから受け取った画像か、名前の1文字目の表示に戻ります）", "消す") {
+  Dialog.confirm(
+    if (avatarSynced.v) "sruru のアイコンを消しますか？（sruru とほかのサービスのアイコンも消えます）"
+    else "保存したアイコンを消しますか？（ログインの仕組みから受け取った画像か、名前の1文字目の表示に戻ります）", "消す") {
     Toasts.report(Api.delete("/api/me/avatar")) { _ => Toasts.show("アイコンを消しました"); Store.reloadMe() }
   }
 
@@ -398,6 +402,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
           <button v-if="uploaded" type="button" class="ghost" @click="removeAvatar()">消す</button>
         </div>
         <p class="muted small">中央を正方形に切り抜いて保存します。保存しないときは、ログインの仕組み（sruru など）に登録したアイコンを使います。</p>
+        <p v-if="avatarSynced" class="muted small">このアイコンは sruru と連携しています。変えると sruru とほかのサービスのアイコンも変わります。</p>
       </section>
       <section class="panel">
         <h2>名前</h2>

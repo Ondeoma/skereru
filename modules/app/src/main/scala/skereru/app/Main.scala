@@ -265,11 +265,20 @@ object Main extends IOApp.Simple {
               sess,
               (p, uid) => if p == "skawau" then skawau.flatTraverse(_.lastFailure(uid)) else IO.pure(None)
             ).routes
+        uploadKeys = sbirds.mcp.McpUploads.Keys.of(box.encrypt, box.decrypt)
         mcpOAuth = cfg.oidc.map(o =>
           sbirds.mcp.McpServer.OAuthResource(mcpResource, o.config.issuer, List("skereru:read", "skereru:write"))
         )
         app = UserEventRoutes.optional(oidc, idpEvents) <+> rest <+>
-          new McpRoutes(rest, sess, cfg.api.publicUrl, cfg.api.version, mcpOAuth).routes
+          new McpRoutes(
+            rest,
+            sess,
+            cfg.api.publicUrl,
+            cfg.api.version,
+            uploadKeys,
+            cfg.api.maxUploadBytes,
+            mcpOAuth
+          ).routes
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
         pages = cfg.staticDir.fold(app)(d =>
           app <+> Spa.routes(

@@ -138,7 +138,14 @@ abstract class ApiTestEnv extends sbirds.testkit.DbSuite("skereru") {
           new MailRoutes(mailSvc, mail, schedules, sess, cfg, changes).routes <+>
           new AdminRoutes(adminSvc, users, domains, mail, queue, delivery, new DmarcStore(xa), sess).routes
         Env(
-          (rest <+> new McpRoutes(rest, sess, cfg.publicUrl, cfg.version).routes).orNotFound,
+          (rest <+> new McpRoutes(
+            rest,
+            sess,
+            cfg.publicUrl,
+            cfg.version,
+            sbirds.mcp.McpUploads.Keys.of(box.encrypt, box.decrypt),
+            cfg.maxUploadBytes
+          ).routes).orNotFound,
           users,
           hooks,
           notifier,

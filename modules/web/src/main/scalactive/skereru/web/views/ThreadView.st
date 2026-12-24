@@ -84,6 +84,7 @@ def load(s: State, props: Props, first: Boolean): Unit = uuid(props).foreach { i
     case scala.util.Success(t) =>
       s.thread := Some(t)
       loadInvites(s, t)
+      MailNav.ensure(id, t.messages.find(_.summary.id == id).map(_.summary.mailboxId))
       if (!s.pane) pageTitle(if (t.subject.isEmpty) "(件名なし)" else t.subject)
       if (first) {
         // 最後のメッセージと、開いたもの・未読だったものを開く
@@ -100,8 +101,11 @@ def mounted(s: State, props: Props): Unit = {
   s.unregister := Some(Shortcuts.register(
     "u" -> (() => back(s)), "Escape" -> (() => back(s)),
     "r" -> (() => last.foreach(reply(_, "reply"))), "a" -> (() => last.foreach(reply(_, "replyAll"))), "f" -> (() => last.foreach(reply(_, "forward"))),
+    "j" -> (() => step(s, props, 1)), "k" -> (() => step(s, props, -1)),
     "e" -> (() => archive(s)), "#" -> (() => remove(s)), "b" -> (() => snooze(s))
   ))
+  // 開いて既読になる前に並びを聞く（「未読」の検索でも、このメールの前後が分かるように）
+  uuid(props).foreach(MailNav.ensure(_))
   load(s, props, first = true)
   watch(Store.tick, false)((_, _) => load(s, props, first = false))
 }
@@ -119,6 +123,10 @@ def ids(s: State): List[UUID] = s.thread.v.toList.flatMap(_.messages.map(_.summa
 
 def back(s: State): Unit =
   if (s.pane) ReadingPane.close() else if (dom.window.history.length > 1) dom.window.history.back() else Router.go("/mail/inbox")
+
+/** 一覧の並びで、次（1）・前（-1）のメールを開く. */
+def step(s: State, props: Props, d: Int): Unit = MailNav.go(props.messageId, d, s.pane)
+def noStep(props: Props, d: Int) = MailNav.has(props.messageId, d).mapC(!_)
 
 def act(s: State, r: UpdateMessagesReq, msg: String, leave: Boolean): Unit =
   Toasts.report(Api.update(r)) { _ => Toasts.show(msg); Store.changed(); if (leave) back(s) }
@@ -242,7 +250,10 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
       <button class="ghost" title="削除（ゴミ箱へ移します）" @click="remove(s)">🗑</button>
       <span class="sep"></span>
       <button class="ghost" title="未読にする" @click="unread(s)">未読にする</button>
-      <button class="ghost" title="フォルダへ移動" @click="move(s)">📁 移動</button>
+      <button class="ghost" title="フォルダへ移動" @click="move(s)">📁<span class="hide-sp"> 移動</span></button>
+      <span class="grow"></span>
+      <button class="ghost step" title="前のメールを開く（k）" aria-label="前のメールを開く" :disabled="noStep(props, -1)" @click="step(s, props, -1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button class="ghost step" title="次のメールを開く（j）" aria-label="次のメールを開く" :disabled="noStep(props, 1)" @click="step(s, props, 1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     </div>
     <p v-if="s.error.mapC(_.nonEmpty)" class="error pad">{{ s.error }}</p>
     <h1 class="subject">{{ subject(s) }}</h1>
@@ -342,6 +353,8 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
 .bar { position: sticky; top: var(--header); z-index: 50; display: flex; align-items: center; gap: .2rem; padding: .35rem .8rem; background: var(--bg);
   border-bottom: 1px solid var(--line); min-height: 46px; }
 .sep { width: 1px; height: 20px; background: var(--line); margin: 0 .3rem; }
+.step { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 50%; flex: none; }
+.step svg { display: block; }
 .pad { padding: 1rem; }
 .subject { font-size: 1.35rem; font-weight: 500; margin: 1.2rem 1.4rem .8rem 4.2rem; }
 .msg { margin: 0 1rem 0 1rem; border-bottom: 1px solid var(--line); }
@@ -374,6 +387,8 @@ a.save:hover { color: var(--accent); text-decoration: none; }
 .actions .block { margin-left: auto; color: var(--muted); }
 .actions .block:hover { color: var(--danger); }
 @media (max-width: 720px) {
+  .bar { gap: 0; padding: .35rem .3rem; flex-wrap: wrap; }
+  .bar button:not(.step) { padding: .35rem .5rem; }
   .subject { margin: .8rem; }
   .msg { margin: 0; }
   .body, .files, .actions, .details, .warn, .notice, .images { margin-left: .4rem; }

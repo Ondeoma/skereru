@@ -5,6 +5,7 @@ import org.scalajs.dom
 import skereru.shared.*
 
 import java.util.UUID
+import scala.scalajs.js
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
 // メッセージの一覧（メールボックス・検索の結果）。選んでまとめて整理できる
@@ -67,6 +68,8 @@ def load(s: State, force: Boolean = true): Unit = {
           if (l.items.isEmpty && offset > 0 && l.total > 0) toPage((l.total - 1) / size + 1, replace = true)
           else {
             s.list := l.items; s.total := l.total
+            MailNav.listed(box.map(_.id), q, l)
+            syncOpen(s)
             // ほかのページも含めて選んでいる間は、表示していないメールの選択も残す
             if (s.wide.v.isEmpty) s.selected := s.selected.v.filter(id => l.items.exists(_.id.toString == id))
             scrolls.remove(at).foreach(y => dom.window.setTimeout(() => dom.window.scrollTo(0, y.toInt), 0))
@@ -76,6 +79,19 @@ def load(s: State, force: Boolean = true): Unit = {
     }
   }
 }
+
+/** ペインに開いているメールの行にカーソルを合わせ、既読の見た目にする（ペインの「次」「前」で変わったときも）. */
+def syncOpen(s: State): Unit = if (ReadingPane.enabled) ReadingPane.openId.foreach { id =>
+  val i = s.list.v.indexWhere(_.id.toString == id)
+  if (i >= 0) {
+    if (!s.list.v(i).seen) s.list := s.list.v.updated(i, s.list.v(i).copy(seen = true))
+    if (s.cursor.v != i) { s.cursor := i; dom.window.setTimeout(() => showRow(i), 0) }
+  }
+}
+
+/** i 番目の行が見えるところまでスクロールする. */
+def showRow(i: Int): Unit =
+  Option(dom.document.querySelectorAll(".list .row").item(i)).foreach(_.asInstanceOf[js.Dynamic].scrollIntoView(js.Dynamic.literal(block = "nearest")))
 
 /** n ページ目へ（URL の ?page= を変える. 1 ページ目は付けない）. */
 def toPage(n: Int, replace: Boolean = false): Unit = {
@@ -89,7 +105,7 @@ def mounted(s: State): Unit = {
   def targets: List[UUID] = if (s.selected.v.nonEmpty) ids(s) else cur.map(_.id).toList
   def move(d: Int): Unit = if (s.list.v.nonEmpty) {
     s.cursor := math.max(0, math.min(s.list.v.size - 1, s.cursor.v + d))
-    Option(dom.document.querySelectorAll(".list .row").item(s.cursor.v)).foreach(_.asInstanceOf[dom.HTMLElement].scrollIntoView(false))
+    showRow(s.cursor.v)
     // 閲覧ペインでメールを開いているときは、動かした先のメールを開く
     if (ReadingPane.enabled && ReadingPane.openId.isDefined) cur.foreach(open(s, _))
   }
@@ -105,7 +121,7 @@ def mounted(s: State): Unit = {
   ))
   load(s)
   watch(Store.tick, false)((_, _) => load(s))
-  watch(Router.href, false)((_, _) => load(s, force = false))
+  watch(Router.href, false)((_, _) => { load(s, force = false); syncOpen(s) })
 }
 
 def box = computed { Router.href.v; Store.mailboxes.v; route()._1 }
@@ -239,9 +255,7 @@ def open(s: State, m: MessageSummaryDto): Unit =
   if (m.draft) Toasts.report(Api.get[ComposeResumeDto](s"/api/drafts/${m.id}"))(r => Store.compose(r.req, r.uploads))
   else if (ReadingPane.enabled) {
     ReadingPane.open(m.id.toString)
-    s.cursor := s.list.v.indexWhere(_.id == m.id)
-    // 開くと既読になる（一覧の太字を外す）
-    s.list := s.list.v.map(x => if (x.id == m.id) x.copy(seen = true) else x)
+    syncOpen(s)
   } else {
     scrolls(ReadingPane.here()) = dom.window.scrollY
     Router.go(s"/m/${m.id}")
@@ -296,7 +310,8 @@ def rowClass(m: MessageSummaryDto): String = "row" + (if (m.seen) "" else " unre
 /** キーボードのカーソルの行・ペインに開いている行も示す. */
 def rowClassAt(s: State, m: MessageSummaryDto) = computed {
   val c = s.cursor.v
-  rowClass(m) + (if (s.list.v.lift(c).exists(_.id == m.id)) " cursor" else "") + (if (openIds.v.contains(m.id.toString)) " open" else "")
+  rowClass(m) + (if (s.list.v.lift(c).exists(_.id == m.id)) " cursor" else "") + (if (openIds.v.contains(m.id.toString)) " open" else "") +
+    (if (s.selected.v.contains(m.id.toString)) " selected" else "")
 }
 
 def unmounted(s: State): Unit = s.unregister.v.foreach(f => f())
@@ -316,7 +331,7 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 
 <template>
   <div :class="mailClass">
-    <div class="bar">
+    <div :class='anySelected(s).mapC(x => if (x) "bar picking" else "bar")'>
       <span class="selbox" v-click-outside="if (s.selMenu.v) s.selMenu := false">
         <input type="checkbox" :checked="allSelected(s)" @change="toggleAll(s)" title="このページをすべて選ぶ">
         <button class="ghost caret" title="条件で選ぶ（すべて・既読・未読・スター）" @click="s.selMenu := !s.selMenu.v">▾</button>
@@ -335,7 +350,7 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
         <span class="sep"></span>
         <button class="ghost" title="選んだメールを既読にする" @click="markRead(s, true)">✉️ 既読</button>
         <button class="ghost" title="選んだメールを未読にする" @click="markRead(s, false)">未読</button>
-        <button class="ghost" title="選んだメールをフォルダへ移動" @click="move(s)">📁 移動</button>
+        <button class="ghost" title="選んだメールをフォルダへ移動" @click="move(s)">📁<span class="hide-sp"> 移動</span></button>
       </template>
       <template v-else>
         <!-- 「⟳」の文字はフォントによって小さく出るので、SVG のアイコンにする -->
@@ -346,7 +361,7 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
       </template>
       <span class="grow"></span>
       <button :class="paneBtnClass" :title="paneTip" aria-label="閲覧ペイン" @click="togglePane()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg></button>
-      <span class="muted small">{{ range(s) }}</span>
+      <span class="muted small nowrap">{{ range(s) }}</span>
       <button class="ghost tool-ic" title="前へ" aria-label="前へ" :disabled="hasPrev(s).mapC(!_)" @click="page(s, -1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
       <button class="ghost tool-ic" title="次へ" aria-label="次へ" :disabled="hasNext(s).mapC(!_)" @click="page(s, 1)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
     </div>
@@ -392,12 +407,10 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 .swipe[data-dir] { overflow: hidden; }
 .swipe .sw { position: absolute; top: 0; bottom: 0; display: none; align-items: center; padding: 0 1.2rem; color: #fff; font-weight: 600; font-size: .9rem; }
 .swipe .sw-r { left: 0; right: 0; background: #1e8e3e; }
-.swipe .sw-l { left: 0; right: 0; justify-content: flex-end; background: var(--danger); }
+.swipe .sw-l { left: 0; right: 0; justify-content: flex-end; background: #c5221f; }
 .swipe[data-dir="right"] .sw-r, .swipe[data-dir="left"] .sw-l { display: flex; opacity: .6; }
 .swipe.armed .sw { opacity: 1; }
 .row { position: relative; touch-action: pan-y; }
-.row.cursor { box-shadow: inset 3px 0 0 var(--accent); background: var(--hover); }
-.row.open { --row: var(--accent-weak); }
 .chips { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; padding: .45rem .9rem; border-bottom: 1px solid var(--line); }
 .chip { display: inline-flex; align-items: center; gap: .15rem; padding: .15rem .25rem .15rem .7rem; border-radius: 999px; background: var(--accent-weak);
   font-size: .82rem; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -427,16 +440,21 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 .row { display: grid; grid-template-columns: 34px 30px minmax(120px, 210px) 1fr 24px 76px; align-items: center; gap: .3rem; padding: 0 .9rem 0 .5rem;
   height: 42px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: .9rem; background: var(--row, var(--bg)); }
 .row:hover { box-shadow: inset 1px 0 0 var(--line), inset -1px 0 0 var(--line), 0 1px 2px rgba(60,64,67,.25); position: relative; z-index: 1; }
-.row.unread { --row: var(--bg); font-weight: 700; }
-.row:not(.unread) { --row: var(--side); }
-.row:not(.unread) b { font-weight: 500; }
+/* 未読は明るい面に太字、既読は沈んだ面に通常の太さ（カーソル・開いている行の色は、この後に当てる） */
+.row { --row: var(--read-bg); color: var(--read-fg); }
+.row b { font-weight: 400; }
+.row.unread { --row: var(--unread-bg); color: var(--unread-fg); font-weight: 700; }
+.row.unread b { font-weight: 700; }
+.row.cursor { --row: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+.row.open { --row: var(--open-bg); }
+.row.selected { --row: var(--sel-bg); color: var(--unread-fg); }
+.row.selected .muted { color: inherit; }
 .cell { display: flex; justify-content: center; }
 .star { padding: 0 .2rem; font-size: 1.05rem; color: var(--muted); }
 .star.on { color: #f4b400; }
 .from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .n { color: var(--muted); font-weight: 400; font-size: .78rem; margin-left: .3rem; }
 .subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
-.unread .subj b { font-weight: 700; }
 .draft { color: var(--danger); margin-right: .4rem; font-weight: 600; }
 .date { text-align: right; font-size: .8rem; white-space: nowrap; }
 .clip { text-align: center; }
@@ -448,6 +466,11 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
 .split .clip { display: none; }
 .split .cell, .split .star { grid-row: 1 / span 2; }
 @media (max-width: 720px) {
+  /* 選んでいる間は、操作のボタンを画面の幅に収める（件数・ページの送りは隠し、入らなければ折り返す） */
+  .bar { padding: .35rem .5rem; }
+  .bar.picking { gap: 0; flex-wrap: wrap; }
+  .bar.picking > button { padding: .35rem .45rem; }
+  .bar.picking > .grow ~ * { display: none; }
   .row { grid-template-columns: 28px 24px 1fr 60px; grid-template-rows: auto auto; height: auto; padding: .45rem .6rem .45rem .2rem; row-gap: .1rem; }
   .from { grid-column: 3; }
   .date { grid-column: 4; }

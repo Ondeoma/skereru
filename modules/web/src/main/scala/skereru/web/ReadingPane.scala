@@ -42,8 +42,10 @@ object ReadingPane {
     u.pathname + u.search
   }
 
-  def open(id: String): Unit = {
-    val url = Router.withQuery(here(), "open" -> Some(id))
+  /** page: 一覧も別のページに変えるとき、そのページ（1 から）. */
+  def open(id: String, page: Option[Int] = None): Unit = {
+    val at = page.fold(here())(n => Router.withQuery(here(), "page" -> Option.when(n > 1)(n.toString)))
+    val url = Router.withQuery(at, "open" -> Some(id))
     if (openId.isDefined) {
       val same = pushedAt.contains(here())
       Router.replace(url)

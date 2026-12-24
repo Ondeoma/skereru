@@ -82,12 +82,15 @@ final class ImapSyncer(importer: Importer,
 
   // ---------------------------------------------------------------- 定期処理
 
-  /** 時刻が来た同期を、最大 max 件まで順に進める. */
-  def runDue(node: String, max: Int = 20): IO[Unit] =
-    store.claim(node).flatMap {
-      case None => IO.unit
-      case Some(job) => runOne(job, node) *> runDue(node, max - 1).whenA(max > 1)
-    }
+  /** 時刻が来た同期を、Parallel 件ずつ、それぞれ最大 max 件まで進める（遅い取り込み元が 1 つあっても、ほかの人の同期を止めない）. */
+  def runDue(node: String, max: Int = 10): IO[Unit] = {
+    def worker(left: Int): IO[Unit] =
+      store.claim(node).flatMap {
+        case None => IO.unit
+        case Some(job) => runOne(job, node) *> worker(left - 1).whenA(left > 1)
+      }
+    List.fill(ImapSyncer.Parallel)(worker(max)).parSequence_
+  }
 
   /** 1件を同期して、結果を残す（失敗が続いたら止める）. */
   private def runOne(job: ImapSyncJob, node: String): IO[Unit] =
@@ -103,9 +106,17 @@ final class ImapSyncer(importer: Importer,
           )
     }
 
-  /** すべてのフォルダの、直近のメールのうち、まだ見ていないものを取り込む. 取り込んだ数を返す. */
-  private def sync(job: ImapSyncJob, src: ImapSource, node: String): IO[Int] = Dispatcher.sequential[IO].use(d =>
-    IO.blocking {
+  /**
+   * すべてのフォルダの、直近のメールのうち、まだ見ていないものを取り込む. 取り込んだ数を返す.
+   * 長く掛かるときは SoftLimit で切りのよい所までにし、残りは次の同期で取り込む. 相手の応答が遅くて終わらなければ、HardLimit で接続を切る.
+   */
+  private def sync(job: ImapSyncJob, src: ImapSource, node: String): IO[Int] = Dispatcher.sequential[IO].use { d =>
+    val sockets = new java.util.concurrent.ConcurrentLinkedQueue[java.net.Socket]
+    val cut = IO.sleep(ImapSyncer.HardLimit) *>
+      IO.blocking(sockets.forEach(s => scala.util.Try(s.close())))
+    val until = System.nanoTime() + ImapSyncer.SoftLimit.toNanos
+    val over = () => System.nanoTime() - until > 0
+    cut.background.surround(IO.blocking {
       import jakarta.mail.*
       import jakarta.mail.search.{ComparisonTerm, ReceivedDateTerm}
       val b = new Bridge(d)
@@ -113,8 +124,8 @@ final class ImapSyncer(importer: Importer,
       val boxes = new importer.Boxes(job.userId)
       val since = java.util.Date.from(java.time.Instant.now().minusSeconds(ImapSync.WindowDays * 86400L))
       var imported = 0
-      importer.withStore(src) { st =>
-        importer.eachFolder(st, () => false) { (f, t, onlyIfNew) =>
+      importer.withStore(src, s => { sockets.add(s); () }) { st =>
+        importer.eachFolder(st, over) { (f, t, onlyIfNew) =>
           val name = f.getFullName
           val uf = f.asInstanceOf[UIDFolder]
           val validity = uf.getUIDValidity
@@ -125,7 +136,7 @@ final class ImapSyncer(importer: Importer,
           val seen = run(store.seen(job.id, name, validity, found.map(uf.getUID).toList))
           val fresh = found.filterNot(m => seen(uf.getUID(m)))
           val keys = scala.collection.mutable.ListBuffer.empty[SeenKey]
-          importer.importMessages(job.userId, f, fresh, t, onlyIfNew, boxes, b, () => false)(
+          importer.importMessages(job.userId, f, fresh, t, onlyIfNew, boxes, b, over)(
             // 取り込めなかったもの（容量の上限など）は覚えず、次の同期でもう一度試す
             (m, outcome) =>
               if outcome == ImportOutcome.Imported || outcome == ImportOutcome.Duplicate then
@@ -139,10 +150,20 @@ final class ImapSyncer(importer: Importer,
         }
       }
       imported
-    }
-  )
+    })
+  }
 
   /** 時刻が来た同期を、定期的に進める. 古い「見た」記録も消す. */
   def loop(node: String): IO[Nothing] =
     Periodic.run(30.seconds, 15.seconds, ErrorCode.ImapSyncWorkerFailed)(runDue(node) *> store.purgeSeen().void)
+}
+
+object ImapSyncer {
+
+  /** 同時に進める同期の数（1 つのノードで）. */
+  private val Parallel = 3
+
+  /** 1 件の同期に掛ける時間の目安（超えたら、50 通の区切りで次の同期に回す）と、接続を切るまでの時間. */
+  private val SoftLimit = 10.minutes
+  private val HardLimit = 14.minutes
 }

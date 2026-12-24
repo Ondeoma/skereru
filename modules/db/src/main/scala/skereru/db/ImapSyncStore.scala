@@ -26,7 +26,9 @@ final class ImapSyncStore(xa: Transactor[IO]) extends TxStore(xa) {
   /** 作る（1人 ImapSync.MaxPerUser 件まで. 超えていれば None）. id は、secret の暗号化の文脈に使ったものを渡す. */
   def create(id: UUID, userId: UUID, source: String, secret: String, intervalMinutes: Int): IO[Option[ImapSyncDto]] =
     tx(
-      sql"select count(*) from imap_sync where user_id = $userId".query[Int].unique.flatMap { n =>
+      // 同時に作っても上限を超えないよう、その人の行を押さえてから数える
+      (sql"select 1 from app_user where id = $userId for update".query[Int].option *>
+        sql"select count(*) from imap_sync where user_id = $userId".query[Int].unique).flatMap { n =>
         if n >= ImapSync.MaxPerUser then FC.pure(None)
         else
           (fr"""insert into imap_sync (id, user_id, source, secret, interval_minutes)
@@ -80,13 +82,15 @@ final class ImapSyncStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   /**
    * 時刻が来た同期を1つ引き受ける（lease の間はほかのノードに渡さない）. 引き受けたノードが止まった（lease が切れた）ものも引き継ぐ.
+   * 使えない利用者（無効・IdP で止めた）のものは動かさない（また使えるようになれば続きから動く）.
    */
   def claim(node: String, leaseMinutes: Int = 15): IO[Option[ImapSyncJob]] = tx(
-    sql"""update imap_sync set node = $node, lease_until = now() + make_interval(mins => $leaseMinutes)
-          where id = (select id from imap_sync
-                      where enabled and next_run_at <= now() and (lease_until is null or lease_until < now())
-                      order by next_run_at limit 1 for update skip locked)
-          returning id, user_id, secret""".query[ImapSyncJob].option
+    (fr"""update imap_sync set node = $node, lease_until = now() + make_interval(mins => $leaseMinutes)
+          where id = (select i.id from imap_sync i join app_user u on u.id = i.user_id
+                      where i.enabled and i.next_run_at <= now() and (i.lease_until is null or i.lease_until < now())
+                        and""" ++ UserStore.usable ++ fr"""
+                      order by i.next_run_at limit 1 for update of i skip locked)
+          returning id, user_id, secret""").query[ImapSyncJob].option
   )
 
   /** 長く掛かっているとき、lease を延ばす. */

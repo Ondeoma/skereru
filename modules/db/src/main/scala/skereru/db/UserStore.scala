@@ -18,7 +18,7 @@ import java.util.UUID
 final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa, SessionSql(stateMinutes = 10)) {
 
   // アイコンの URL は連携の有無で変わるので、使うたびに組む（def）
-  private def cols = fr"u.id, u.oidc_sub, u.name, u.email," ++ AvatarStore.url("u") ++
+  private def cols = fr"u.id, u.oidc_sub, u.name, u.email," ++ SavedAvatar.url("u") ++
     fr", u.is_admin, u.disabled, u.timezone, u.quota_bytes, u.used_bytes, u.created_at, u.last_login_at," ++
     fr"u.idp_revoked_at is not null"
 

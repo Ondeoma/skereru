@@ -1,4 +1,5 @@
 <script lang="scala">
+import io.github.ondeoma.scalactive.st.EventValues.*
 import skereru.web.*
 import io.circe.syntax.*
 import org.scalajs.dom
@@ -290,7 +291,7 @@ def toggle(s: State, id: String, on: Boolean): Unit = s.selected := (if (on) (s.
 
 /** チェックを押した. Shift を押しながらなら、前に押したメールからこのメールまでを、押したチェックと同じ状態にする（Gmail と同じ）. */
 def check(s: State, id: String, e: dom.Event): Unit = {
-  val on = Dom.checked(e)
+  val on = e.checked
   val shift = e.asInstanceOf[dom.MouseEvent].shiftKey
   val order = s.list.v.map(_.id.toString)
   val range = s.anchor.v.filter(_ => shift).map(order.indexOf).filter(_ >= 0).zip(Some(order.indexOf(id)).filter(_ >= 0)).map {

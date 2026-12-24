@@ -1,12 +1,10 @@
 package skereru.web
 
 import io.github.ondeoma.scalactive.components.ComponentManager.*
-import org.scalajs.dom
 import skereru.shared.*
 
 import scala.concurrent.Future
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
-import scala.scalajs.js
 
 /** 書きかけのメール（作成画面）. */
 final case class Draft(seq: Int, init: ComposeReq, minimized: Boolean = false, uploads: List[UploadDto] = Nil)
@@ -156,37 +154,16 @@ object Store {
 
   // ---------------------------------------------------------------- 自動同期（SSE）
 
-  private var stream: Option[dom.EventSource] = None
-  private var pending: Option[Int] = None
-  private var lastSync = 0.0
+  private val live = new sbirds.web.LiveStream(
+    () => Option.when(me.v.isDefined)("/api/stream"),
+    () => changed(),
+    tick = 10000,
+    offline = 30000,
+    // つながっている間は、サーバーが数秒ごとに変更を確かめて知らせるので、念のための取り直しはしない
+    idle = Double.PositiveInfinity
+  )
 
-  private def soon(): Unit =
-    if (pending.isEmpty) pending = Some(dom.window.setTimeout(() => { pending = None; sync() }, 300))
-
-  private def sync(): Unit = { lastSync = js.Date.now(); changed() }
-
-  private def open(): Unit = {
-    val es = new dom.EventSource("/api/stream")
-    es.addEventListener("change", (_: dom.MessageEvent) => soon())
-    stream = Some(es)
-  }
-
-  def connect(): Unit = if (me.v.isDefined && stream.isEmpty) {
-    open()
-    dom.window.setInterval(
-      () => {
-        // サーバーに断られた（同時接続の上限など）ときは、ブラウザは自動ではつなぎ直さないので、ここでつなぎ直す
-        if (stream.exists(_.readyState == dom.EventSource.CLOSED)) open()
-        val live = stream.exists(_.readyState == dom.EventSource.OPEN)
-        if (dom.document.visibilityState.toString == "visible" && (!live && js.Date.now() - lastSync > 30000)) sync()
-      },
-      10000
-    )
-    dom.document.addEventListener(
-      "visibilitychange",
-      (_: dom.Event) => if (dom.document.visibilityState.toString == "visible") soon()
-    )
-  }
+  def connect(): Unit = { live.connect(); live.start() }
 
 }
 

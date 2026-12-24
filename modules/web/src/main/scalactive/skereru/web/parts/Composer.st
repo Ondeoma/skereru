@@ -269,7 +269,7 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
       <div v-if="multipleFrom" class="line"><span class="lbl">差出人</span><Combo :bind="Some(s.from)" :options="fromOptions" :small="true" /></div>
       <div class="line rel">
         <span class="lbl">宛先</span>
-        <input type="text" :value="s.to" @input="typed(s, &quot;to&quot;, s.to, Dom.value(event))" @blur="hideSuggest(s)" autocomplete="off">
+        <input type="text" :value="s.to" @input="typed(s, &quot;to&quot;, s.to, event.value)" @blur="hideSuggest(s)" autocomplete="off">
         <button v-if="s.showCc.mapC(!_)" class="ghost small" @click="s.showCc := true">Cc Bcc</button>
         <div v-if="suggestOn(s, &quot;to&quot;)" class="sugg">
           <div v-for="c in s.suggest" class="opt" @mousedown.prevent="pick(s, s.to, c)"><b>{{ c.name.getOrElse("") }}</b> <span class="muted">{{ c.address }}</span></div>
@@ -278,14 +278,14 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
       <template v-if="s.showCc">
         <div class="line rel">
           <span class="lbl">Cc</span>
-          <input type="text" :value="s.cc" @input="typed(s, &quot;cc&quot;, s.cc, Dom.value(event))" @blur="hideSuggest(s)" autocomplete="off">
+          <input type="text" :value="s.cc" @input="typed(s, &quot;cc&quot;, s.cc, event.value)" @blur="hideSuggest(s)" autocomplete="off">
           <div v-if="suggestOn(s, &quot;cc&quot;)" class="sugg">
             <div v-for="c in s.suggest" class="opt" @mousedown.prevent="pick(s, s.cc, c)"><b>{{ c.name.getOrElse("") }}</b> <span class="muted">{{ c.address }}</span></div>
           </div>
         </div>
         <div class="line rel">
           <span class="lbl">Bcc</span>
-          <input type="text" :value="s.bcc" @input="typed(s, &quot;bcc&quot;, s.bcc, Dom.value(event))" @blur="hideSuggest(s)" autocomplete="off">
+          <input type="text" :value="s.bcc" @input="typed(s, &quot;bcc&quot;, s.bcc, event.value)" @blur="hideSuggest(s)" autocomplete="off">
           <div v-if="suggestOn(s, &quot;bcc&quot;)" class="sugg">
             <div v-for="c in s.suggest" class="opt" @mousedown.prevent="pick(s, s.bcc, c)"><b>{{ c.name.getOrElse("") }}</b> <span class="muted">{{ c.address }}</span></div>
           </div>

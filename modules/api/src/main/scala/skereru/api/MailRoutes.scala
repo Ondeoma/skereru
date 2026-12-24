@@ -182,12 +182,16 @@ final class MailRoutes(svc: MailService,
     authed(req)(s => okJson(svc.draft(s, id)))
 
   private def postUploads(req: Request[IO]): IO[Response[IO]] =
-    authed(req)(s =>
-      withUpload(req, cfg.maxUploadBytes)(up =>
-        fs2.io.file.Files[IO].readAll(up.path).compile.to(Array).flatMap(data =>
-          respond(svc.upload(s.user.id, up.name, up.contentType, data))(Created(_))
+    // 送信だけの APIキーでも、添付を付けて送れるように上げられる
+    authed(req, ApiScope.Read)(s =>
+      if !s.can(ApiScope.Write) && !s.can(ApiScope.Send) then
+        err(ErrorCode.ApiKeyScopeMissing, s"このAPIキーには ${ApiScope.Write} か ${ApiScope.Send} のスコープがありません")
+      else
+        withUpload(req, cfg.maxUploadBytes)(up =>
+          fs2.io.file.Files[IO].readAll(up.path).compile.to(Array).flatMap(data =>
+            respond(svc.upload(s.user.id, up.name, up.contentType, data))(Created(_))
+          )
         )
-      )
     )
 
   /** 自分のアップロードの中身（作成中の本文に入れた画像の表示）. 画像以外はダウンロードにする. */

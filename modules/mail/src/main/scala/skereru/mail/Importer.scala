@@ -409,13 +409,17 @@ final class Importer(mail: MailStore,
     }
   }
 
-  /** IMAP につないで f を呼ぶ。接続先は確かめた IP に固定する（名前を引き直させない＝DNS リバインディングの対策）。 */
-  private[mail] def withStore[A](src: ImapSource)(f: jakarta.mail.Store => A): A = {
+  /**
+   * IMAP につないで f を呼ぶ。接続先は確かめた IP に固定する（名前を引き直させない＝DNS リバインディングの対策）。
+   * opened には作ったソケットを渡す（時間を超えたときに、外から切るため）。
+   */
+  private[mail] def withStore[A](src: ImapSource, opened: java.net.Socket => Unit = _ => ())(
+    f: jakarta.mail.Store => A): A = {
     val ip = resolve(src.host).fold(e => throw new IllegalArgumentException(e), identity)
     // 143 は STARTTLS（必須）、それ以外は最初から TLS（993 など）
     val proto = if src.port == 143 then "imap" else "imaps"
     val props = new Properties()
-    props.put(s"mail.$proto.socketFactory", NetGuard.socketFactory(ip))
+    props.put(s"mail.$proto.socketFactory", NetGuard.socketFactory(ip, opened = opened))
     props.put(s"mail.$proto.socketFactory.fallback", "false")
     props.put(s"mail.$proto.connectiontimeout", "15000")
     props.put(s"mail.$proto.timeout", "60000")
@@ -431,6 +435,9 @@ final class Importer(mail: MailStore,
     val st = jakarta.mail.Session.getInstance(props).getStore(proto)
     st.connect(src.host, src.port, src.user, src.password)
     try f(st)
+    catch
+      // 相手が大きな長さを名乗ると、ライブラリが先にその大きさの配列を取ろうとする. サーバー全体を落とさず、この取り込みの失敗にする
+      case e: OutOfMemoryError => throw new java.io.IOException("取り込み元の応答が大きすぎます", e)
     finally scala.util.Try(st.close())
   }
 

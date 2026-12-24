@@ -183,15 +183,13 @@ def moveRule(s: State, r: FilterRuleDto, dir: Int): Unit = {
 }
 /** Gmail のフィルタ（mailFilters.xml）を読んで、置き換えた規則を選ぶ画面を開く. */
 def pickGmailFilters(s: State, e: dom.Event): Unit = {
-  val input = e.target.asInstanceOf[dom.HTMLInputElement]
-  Option(input.files).filter(_.length > 0).map(_(0)).foreach { f =>
+  sbirds.web.Dom.takeFiles(e).headOption.foreach { f =>
     val text = f.asInstanceOf[js.Dynamic].text().asInstanceOf[js.Promise[String]].toFuture
     Toasts.report(text.flatMap(x => Api.post[GmailFiltersDto]("/api/filters/gmail", GmailFiltersReq(x).asJson))) { d =>
       if (d.rules.isEmpty) Toasts.show(s"置き換えられるフィルタがありませんでした（${d.skipped} 件）")
       else { s.gmail := Some(d); s.gmailPick := d.rules.indices.toSet }
     }
   }
-  input.value = ""
 }
 def gmailRules(s: State) = s.gmail.mapC(_.toList.flatMap(_.rules.zipWithIndex))
 def gmailOpen(s: State) = s.gmail.mapC(_.toList)
@@ -481,7 +479,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
       </Modal>
       <Modal v-for="f in form(s)" :onClose="_ => s.editing := None" :wide="true">
         <h2>振り分けの規則</h2>
-        <label class="field"><span>名前</span><input type="text" :value="f.name" @input="upd(s)(_.copy(name = Dom.value(event)))"></label>
+        <label class="field"><span>名前</span><input type="text" :value="f.name" @input="upd(s)(_.copy(name = event.value))"></label>
         <div class="row small">
           <label><input type="radio" name="m" :checked="f.matchAll" @change="upd(s)(_.copy(matchAll = true))"> すべての条件に一致</label>
           <label><input type="radio" name="m" :checked="!f.matchAll" @change="upd(s)(_.copy(matchAll = false))"> いずれかの条件に一致</label>
@@ -489,9 +487,9 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
         <h3>条件</h3>
         <div v-for="ci in conds(s)" class="row cond">
           <Combo :value="ci._1.field" :options="fieldOpts" :small="true" :onChange="v => setCond(s, ci._2)(_.copy(field = v))" />
-          <input v-if="ci._1.field == RuleField.Header" type="text" placeholder="ヘッダー名" :value="ci._1.header.getOrElse(&quot;&quot;)" @input="setCond(s, ci._2)(_.copy(header = Some(Dom.value(event))))" class="hname">
+          <input v-if="ci._1.field == RuleField.Header" type="text" placeholder="ヘッダー名" :value="ci._1.header.getOrElse(&quot;&quot;)" @input="setCond(s, ci._2)(_.copy(header = Some(event.value)))" class="hname">
           <Combo :value="ci._1.op" :options="opOpts" :small="true" :onChange="v => setCond(s, ci._2)(_.copy(op = v))" />
-          <input type="text" :value="ci._1.value" @input="setCond(s, ci._2)(_.copy(value = Dom.value(event)))" class="grow">
+          <input type="text" :value="ci._1.value" @input="setCond(s, ci._2)(_.copy(value = event.value))" class="grow">
           <button class="ghost small" title="この条件を削除" @click="dropCond(s, ci._2)">✕</button>
         </div>
         <button class="small" @click="addCond(s)">＋ 条件</button>
@@ -500,7 +498,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
           <Combo :value="ai._1.kind" :options="actOpts" :small="true" :onChange="v => setAct(s, ai._2)(_.copy(kind = v, arg = None))" />
           <Combo v-if="ai._1.kind == RuleAction.Move" :value="ai._1.arg.getOrElse(&quot;&quot;)" :live="Some(boxOpts)" :small="true" :onChange="v => setAct(s, ai._2)(_.copy(arg = Some(v)))" />
           <Combo v-if="ai._1.kind == RuleAction.Notify" :value="ai._1.arg.getOrElse(&quot;&quot;)" :live="Some(targetOpts(s))" :small="true" placeholder="通知先を選ぶ（設定の「連携」で作る）" :onChange="v => setAct(s, ai._2)(_.copy(arg = Some(v)))" />
-          <input v-if="ai._1.kind == RuleAction.Forward" type="email" placeholder="転送先のアドレス" :value="ai._1.arg.getOrElse(&quot;&quot;)" @input="setAct(s, ai._2)(_.copy(arg = Some(Dom.value(event))))" class="grow">
+          <input v-if="ai._1.kind == RuleAction.Forward" type="email" placeholder="転送先のアドレス" :value="ai._1.arg.getOrElse(&quot;&quot;)" @input="setAct(s, ai._2)(_.copy(arg = Some(event.value)))" class="grow">
           <span class="grow"></span>
           <button class="ghost small" title="この動作を削除" @click="dropAct(s, ai._2)">✕</button>
         </div>

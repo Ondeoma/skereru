@@ -198,8 +198,8 @@ def stat(s: State, f: StatsDto => String) = s.stats.mapC(_.map(f).getOrElse("…
           <tbody>
             <tr v-for="d in s.domains" :key="d.id">
               <td><b>{{ d.name }}</b></td>
-              <td><input type="checkbox" :checked="d.enabled" @change="patchDomain(s, d, UpdateDomainReq(Some(Dom.checked(event)), None, None))"></td>
-              <td><input type="checkbox" :checked="d.autoProvision" @change="patchDomain(s, d, UpdateDomainReq(None, Some(Dom.checked(event)), None))"></td>
+              <td><input type="checkbox" :checked="d.enabled" @change="patchDomain(s, d, UpdateDomainReq(Some(event.checked), None, None))"></td>
+              <td><input type="checkbox" :checked="d.autoProvision" @change="patchDomain(s, d, UpdateDomainReq(None, Some(event.checked), None))"></td>
               <td><button class="ghost small" @click="setCatchAll(s, d)">{{ catchAllName(s, d) }}</button></td>
               <td>{{ d.addressCount }}</td>
               <td><code>{{ d.dkimSelector }}</code></td>
@@ -258,8 +258,8 @@ def stat(s: State, f: StatsDto => String) = s.stats.mapC(_.map(f).getOrElse("…
               <td><b>{{ u.name }}</b> <span v-if="u.idpRevoked" class="badge" title="IdP（sruru）で使えなくなったため止めています。IdP で戻すと自動で戻ります">IdP で停止中</span><div class="muted small">{{ u.email.getOrElse("") }}{{ if (u.linked) "" else "（未ログイン）" }}</div></td>
               <td class="small">{{ u.addresses.mkString(", ") }}</td>
               <td class="small nowrap"><button class="ghost small" @click="quota(s, u)">{{ usage(u) }}</button></td>
-              <td><input type="checkbox" :checked="u.isAdmin" @change="patchUser(s, u, UpdateUserReq(None, Some(Dom.checked(event)), None, None))"></td>
-              <td><input type="checkbox" :checked="u.disabled" @change="patchUser(s, u, UpdateUserReq(None, None, Some(Dom.checked(event)), None))"></td>
+              <td><input type="checkbox" :checked="u.isAdmin" @change="patchUser(s, u, UpdateUserReq(None, Some(event.checked), None, None))"></td>
+              <td><input type="checkbox" :checked="u.disabled" @change="patchUser(s, u, UpdateUserReq(None, None, Some(event.checked), None))"></td>
               <td class="small">{{ u.lastLoginAt.map(Fmt.ago).getOrElse("—") }}</td>
               <td><button class="danger small" @click="deleteUser(s, u)">削除</button></td>
             </tr>
@@ -338,7 +338,7 @@ def stat(s: State, f: StatsDto => String) = s.stats.mapC(_.map(f).getOrElse("…
                 </div>
                 <span v-if="a.keys.isEmpty" class="muted">なし</span>
               </td>
-              <td><input type="checkbox" :checked="a.disabled" @change="patchAgent(s, a, UpdateAgentReq(None, Some(Dom.checked(event))))"></td>
+              <td><input type="checkbox" :checked="a.disabled" @change="patchAgent(s, a, UpdateAgentReq(None, Some(event.checked)))"></td>
               <td class="nowrap">
                 <button class="small primary" @click="openKey(s, a)">キーを発行</button>
                 <button class="small" @click="renameAgent(s, a)">名前を変更</button>

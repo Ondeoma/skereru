@@ -27,34 +27,34 @@ final class AvatarRoutes(avatars: AvatarStore, avatarSync: AvatarSync, val sessi
   }
 
   private def putMeAvatar(req: Request[IO]): IO[Response[IO]] =
-    authed(req) { s =>
+    sessionOnly(req) { s =>
       withImage(req, AvatarImage.MaxBytes, ErrorCode.AvatarTooLarge, ErrorCode.AvatarTypeUnsupported)((ct, data) =>
         if avatarSync.enabled then
           synced(s)(sub =>
             avatarSync.upload(sub, data, ct).flatMap {
               case Left(e) => err(LibErrorCode.AvatarSyncUploadFailed, e)
-              case Right(_) => IO.realTimeInstant.flatMap(avatars.bustIdp(s.user.id, _)) *> NoContent()
+              case Right(_) => IO.realTimeInstant.flatMap(avatars.bustIdpAvatar(s.user.id, _)) *> NoContent()
             }
           )
-        else avatars.save(s.user.id, ct, data) *> NoContent()
+        else avatars.saveAvatar(s.user.id, ct, data) *> NoContent()
       )
     }
 
   private def deleteMeAvatar(req: Request[IO]): IO[Response[IO]] =
-    authed(req) { s =>
+    sessionOnly(req) { s =>
       if avatarSync.enabled then
         synced(s)(sub =>
           avatarSync.remove(sub).flatMap {
             case Left(e) => err(LibErrorCode.AvatarSyncUploadFailed, e)
-            case Right(_) => IO.realTimeInstant.flatMap(avatars.bustIdp(s.user.id, _)) *> NoContent()
+            case Right(_) => IO.realTimeInstant.flatMap(avatars.bustIdpAvatar(s.user.id, _)) *> NoContent()
           }
         )
-      else avatars.delete(s.user.id) *> NoContent()
+      else avatars.deleteAvatar(s.user.id) *> NoContent()
     }
 
   private def getUserAvatar(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req) { _ =>
-      avatars.find(id).flatMap(imageOr(_, ErrorCode.AvatarNotFound))
+      avatars.avatar(id).flatMap(imageOr(_, ErrorCode.AvatarNotFound))
     }
 
   /**

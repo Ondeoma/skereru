@@ -107,7 +107,7 @@ def label(c: ContactDto): String = c.name.fold(c.address)(n => s"$n <${c.address
 </script>
 
 <template>
-  <form class="sp" @submit.prevent="Search.go(query(s).v)" @keydown="if (event.asInstanceOf[dom.KeyboardEvent].key == &quot;Escape&quot;) Search.panel := false">
+  <form class="sp" @submit.prevent="Search.go(query(s).v)" @keydown.esc="Search.panel := false">
     <datalist id="sp-contacts">
       <option v-for="c in s.suggest" :key="c.address" :value="c.address">{{ label(c) }}</option>
     </datalist>

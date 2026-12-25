@@ -173,4 +173,20 @@ class IdpRevokeSpec extends ApiTestEnv {
       _ <- status(e, Who.Key(key)).map(assertEquals(_, Status.Ok))
     } yield ()
   }
+
+  withEnv("値の変更の知らせで、名前・メールアドレス・画像をログインを待たずに合わせる") { e =>
+    def email(sub: String) =
+      sql"select email from app_user where oidc_sub = $sub".query[Option[String]].unique.transact(e.xa)
+    for {
+      p <- person(e)
+      sub = p._6
+      claims = Json.obj("email" -> s"${UUID.randomUUID()}@example.com".asJson)
+      _ <- sbirds.testkit.IdpUpdatedCheck(e.xa, new IdpUserEvents(e.users), sub, "oidc_sub")
+      // 確かめ済みか分からないメールアドレスは、OIDC_TRUST_EMAIL のときだけ使う（ログインと同じ）
+      _ <- new IdpUserEvents(e.users, trustEmail = true).updated(sub, claims)
+      _ <- email(sub).map(assertEquals(_, claims.hcursor.get[String]("email").toOption))
+      _ <- new IdpUserEvents(e.users).updated(sub, claims)
+      _ <- email(sub).map(assertEquals(_, None))
+    } yield ()
+  }
 }

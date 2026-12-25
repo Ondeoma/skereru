@@ -107,7 +107,7 @@ object Main extends IOApp.Simple {
         blobRotation = new BlobRotation(xa, box, blobs, crypto)
         // ログインと、IdP（sruru）で使えなくなった利用者を止める仕組み（知らせの署名・1 日 1 回の照らし合わせ）で同じものを使う
         oidc <- Resource.eval(cfg.oidc.traverse(o => OidcClient.create(o.config, http)))
-        idpEvents = new IdpUserEvents(users)
+        idpEvents = new IdpUserEvents(users, cfg.oidc.exists(_.trustEmail))
         // アイコンの sruru との連携（sruru のアプリの設定を定期的に読む. OIDC なしなら常に無効）
         avatarSync = new sbirds.http.AvatarSync(new sbirds.auth.IdpDirectory(http, cfg.oidc.map(_.config)))
         tls <- Resource.eval(IO.blocking(new TlsHolder(

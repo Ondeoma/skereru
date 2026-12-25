@@ -9,6 +9,7 @@ import doobie.postgres.implicits.*
 import doobie.postgres.circe.jsonb.implicits.*
 import io.circe.Json
 import io.circe.syntax.*
+import sbirds.auth.IdpProfile
 import skereru.shared.*
 
 import java.time.Instant
@@ -271,6 +272,10 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa, SessionSql(
 
   /** IdP で戻す: IdP で止めた印だけを外す（管理者が付けた disabled は変えない）。印を外した人の ID を返す。 */
   def idpRestore(sub: String): IO[Option[UUID]] = tx(idp.restore(sub))
+
+  /** IdP で値が変わった: 名前・メールアドレス・アイコンの URL を合わせる（無い値は今のまま。知らない sub は何もしない）。trustedEmail が false なら、ログインと同じくメールアドレスを外す。 */
+  def updateFromIdp(sub: String, p: IdpProfile, trustedEmail: Boolean): IO[Unit] =
+    tx(idp.update(sub, p, trustedEmail = trustedEmail)).void
 
   /** IdP と照らし合わせる sub（止めた人も含める。開発用のログイン・エージェント専用アカウント・まだ結び付いていない人は除く）。 */
   def oidcSubs: IO[List[String]] = tx(idp.subs(List(IdpRevokeSql.DevPrefix, AgentAccounts.Prefix)))

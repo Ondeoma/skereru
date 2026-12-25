@@ -76,14 +76,14 @@ final class OAuthRoutes(oauth: OAuthStore, users: UserStore, val sessions: Sessi
            |<title>${Html.escape(title)} | skereru</title><style>
            |:root{color-scheme:light dark}body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#f1f5f9;color:#1e293b;
            |display:flex;min-height:100vh;align-items:center;justify-content:center;padding:1rem;box-sizing:border-box}
-           |@media(prefers-color-scheme:dark){body{background:#0f172a;color:#e2e8f0}.card{background:#1c273d!important;border-color:#283548!important}.send{background:rgba(248,113,113,.12)!important}}
+           |@media(prefers-color-scheme:dark){body{background:#0b111f;color:#e2e8f0}.muted,code{color:#b4c0d0!important}.card{background:#172035!important;border-color:#263246!important}.send{background:rgba(248,113,113,.12)!important}}
            |.card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:1.6rem 1.8rem;max-width:460px;width:100%;box-sizing:border-box;
            |box-shadow:0 11px 15px -7px rgba(0,0,0,.2),0 24px 38px 3px rgba(0,0,0,.14)}
-           |h1{font-size:1.15rem;margin:0 0 .8rem}p{line-height:1.7;margin:.4rem 0}.muted{color:#64748b;font-size:.85rem}.logo{color:#2563eb;font-weight:800}
+           |h1{font-size:1.15rem;margin:0 0 .8rem}p{line-height:1.7;margin:.4rem 0}.muted{color:#475569;font-size:.85rem}.logo{color:#2563eb;font-weight:800}
            |.actions{display:flex;gap:.6rem;justify-content:flex-end;margin-top:1.2rem}button{font:inherit;border-radius:8px;padding:.5rem 1.1rem;cursor:pointer;
            |border:1px solid #cbd5e1;background:transparent;color:inherit}button.primary{background:#2563eb;border-color:#2563eb;color:#fff}
            |a.button{display:inline-block;text-decoration:none;border-radius:8px;padding:.5rem 1.1rem;background:#2563eb;color:#fff}
-           |ul{padding-left:1.2rem;margin:.4rem 0}li{margin:.3rem 0;line-height:1.6}code{font-size:.8rem;color:#64748b}
+           |ul{padding-left:1.2rem;margin:.4rem 0}li{margin:.3rem 0;line-height:1.6}code{font-size:.8rem;color:#475569}
            |.send{background:rgba(220,38,38,.08);border-radius:6px;padding:.2rem .4rem}.send b{color:#dc2626}</style></head>
            |<body><div class="card"><div class="logo">skereru</div>$body</div></body></html>""".stripMargin
       IO.pure(OAuthProvider.htmlResponse(html, status))

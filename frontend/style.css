@@ -2,7 +2,7 @@
 :root {
   --bg: #ffffff;
   --fg: #1e293b;
-  --muted: #64748b;
+  --muted: #475569;
   --line: #e2e8f0;
   --side: #f8fafc;
   --hover: #f1f5f9;
@@ -33,60 +33,60 @@
 /* 手動の切り替え（data-theme）がなければ OS の設定に従う */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f172a;
+    --bg: #0b111f;
     --fg: #f1f5f9;
     --muted: #b4c0d0;
-    --line: #3b4a63;
-    --side: #131d33;
-    --hover: #263550;
+    --line: #364459;
+    --side: #0f1728;
+    --hover: #202d45;
     --accent: #7ab5ff;
     --accent-weak: rgba(122, 181, 255, .22);
     --danger: #f87171;
     --ok: #4ade80;
     --warn: #fbbf24;
-    --col: #111b2f;
-    --card: #1d2942;
+    --col: #0d1525;
+    --card: #18223a;
     --shadow: 0 4px 18px rgba(0, 0, 0, .45);
     color-scheme: dark;
-    --surface: #202c45;
-    --code-bg: #0a1020;
+    --surface: #1b263d;
+    --code-bg: #060a14;
     --code-line: #2e3d57;
     --on-accent: #0b1220;
     --toast-act: #1d4ed8;
-    --read-bg: #0c1322;
+    --read-bg: #080d18;
     --read-fg: #b4c0d0;
-    --unread-bg: #1f2c47;
+    --unread-bg: #1a253d;
     --unread-fg: #ffffff;
-    --open-bg: #2a3d5f;
+    --open-bg: #263858;
     --sel-bg: #2b5290;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0f172a;
+  --bg: #0b111f;
   --fg: #f1f5f9;
   --muted: #b4c0d0;
-  --line: #3b4a63;
-  --side: #131d33;
-  --hover: #263550;
+  --line: #364459;
+  --side: #0f1728;
+  --hover: #202d45;
   --accent: #7ab5ff;
   --accent-weak: rgba(122, 181, 255, .22);
   --danger: #f87171;
   --ok: #4ade80;
   --warn: #fbbf24;
-  --col: #111b2f;
-  --card: #1d2942;
+  --col: #0d1525;
+  --card: #18223a;
   --shadow: 0 4px 18px rgba(0, 0, 0, .45);
   color-scheme: dark;
-  --surface: #202c45;
-  --code-bg: #0a1020;
+  --surface: #1b263d;
+  --code-bg: #060a14;
   --code-line: #2e3d57;
   --on-accent: #0b1220;
   --toast-act: #1d4ed8;
-  --read-bg: #0c1322;
+  --read-bg: #080d18;
   --read-fg: #b4c0d0;
-  --unread-bg: #1f2c47;
+  --unread-bg: #1a253d;
   --unread-fg: #ffffff;
-  --open-bg: #2a3d5f;
+  --open-bg: #263858;
   --sel-bg: #2b5290;
 }
 

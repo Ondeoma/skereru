@@ -193,10 +193,10 @@ kbd { font-family: ui-monospace, monospace; font-size: .8rem; border: 1px solid 
 .adv { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .saved { position: relative; }
 .saved .del { position: absolute; right: .6rem; top: 50%; transform: translateY(-50%); padding: 0 .3rem; font-size: .75rem; opacity: 0; }
-.saved:hover .del, .saved .del:focus { opacity: .7; }
+.saved:hover .del, .saved .del:focus { opacity: .85; }
 .search:focus-within { background: var(--bg); box-shadow: var(--shadow); }
 .search input { border: none; background: transparent; box-shadow: none !important; width: 100%; padding: .55rem .4rem; }
-.lens { opacity: .6; }
+.lens { opacity: .85; }
 .spacer { flex: 1; }
 .icon { font-size: 1.15rem; padding: .25rem .45rem; border-radius: 50%; color: var(--fg); }
 .icon:hover { background: var(--hover); text-decoration: none; }

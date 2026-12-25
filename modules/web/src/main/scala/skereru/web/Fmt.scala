@@ -10,7 +10,7 @@ object Fmt {
   private def opts(o: (String, String)*): js.Dynamic = js.Dynamic.literal(o.map((k, v) => k -> (v: js.Any))*)
 
   // 日時の表示（2026/11/15 09:30・「3分前」）は sbirds-lib
-  export sbirds.web.Dates.{ago, dateTime}
+  export sbirds.web.Dates.{ago, at, dateTime}
 
   /** 日付だけ（2026/11/17）. */
   def date(t: Timestamp): String =
@@ -19,8 +19,8 @@ object Fmt {
       opts("year" -> "numeric", "month" -> "2-digit", "day" -> "2-digit")
     ).asInstanceOf[String]
 
-  /** 一覧の日時（今日なら時刻、今年なら月日、それ以前は年月日）. */
-  def short(t: Timestamp): String = {
+  /** 一覧の日時（1 時間以内は「3分前」、今日なら時刻、今年なら月日、それ以前は年月日）. */
+  def short(t: Timestamp): String = sbirds.web.Times.recent(t).getOrElse {
     val d = t.toDate
     val now = new js.Date()
     if (d.toDateString() == now.toDateString()) f"${d.getHours().toInt}%d:${d.getMinutes().toInt}%02d"

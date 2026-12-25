@@ -266,7 +266,7 @@ def cardClass(s: State, m: MessageDetailDto) = s.open.mapC(o => if (o.contains(m
           <div v-if="isOpen(s, m.summary.id)" class="muted small to" @click.stop="toggleDetails(s, m.summary.id)">{{ toLine(m) }} ▾</div>
           <div v-else class="muted small preview">{{ m.summary.preview }}</div>
         </div>
-        <span class="muted small date">{{ Fmt.dateTime(m.summary.date) }}</span>
+        <span class="muted small date" :title="Fmt.dateTime(m.summary.date)">{{ Fmt.at(m.summary.date) }}</span>
         <button :class='if (m.summary.flagged) "ghost star on" else "ghost star"' :title='if (m.summary.flagged) "スターを外す" else "スターを付ける（あとで見返す印）"' @click.stop="star(s, m)">{{ if (m.summary.flagged) "★" else "☆" }}</button>
       </div>
       <template v-if="isOpen(s, m.summary.id)">

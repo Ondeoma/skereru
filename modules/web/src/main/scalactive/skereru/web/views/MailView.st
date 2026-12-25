@@ -388,7 +388,7 @@ def isFolder = computed { box.v.exists(_.specialUse.isEmpty) }
           <b>{{ if (m.subject.isEmpty) "(件名なし)" else m.subject }}</b><span class="muted"> — {{ m.preview }}</span>
         </span>
         <span class="clip">{{ if (m.hasAttachments) "📎" else "" }}</span>
-        <span class="date">{{ Fmt.short(m.date) }}</span>
+        <span class="date" :title="Fmt.dateTime(m.date)">{{ Fmt.short(m.date) }}</span>
       </div>
       </div>
       <p v-if="isEmpty(s)" class="empty">メッセージはありません</p>

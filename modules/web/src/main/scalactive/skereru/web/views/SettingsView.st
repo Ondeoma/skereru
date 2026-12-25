@@ -424,6 +424,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
         <div class="field"><span>画面の色（この端末に記憶します）</span>
           <div class="chips"><button v-for="o in Theme.options" :class='Theme.current.mapC(c => if (c == o._1) "chip active" else "chip")' @click="Theme.set(o._1)">{{ o._2 }}</button></div>
         </div>
+        <TimeSettings />
       </section>
       <section class="panel">
         <h2>署名</h2>
@@ -570,7 +571,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
           <tbody>
             <tr v-for="p in s.passwords" :key="p.id">
               <td>{{ p.name }}</td><td><code>{{ p.prefix }}…</code></td><td class="small">{{ Fmt.dateTime(p.createdAt) }}</td>
-              <td class="small">{{ p.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }} {{ p.lastUsedIp.getOrElse("") }}</td>
+              <td class="small" :title='p.lastUsedAt.map(Fmt.dateTime).getOrElse("")'>{{ p.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }} {{ p.lastUsedIp.getOrElse("") }}</td>
               <td><button class="danger small" @click="deletePw(s, p)">削除</button></td>
             </tr>
             <tr v-if="s.passwords.mapC(_.isEmpty)"><td colspan="5" class="muted">アプリパスワードはありません</td></tr>
@@ -705,7 +706,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
             <tr v-for="k in s.keys" :key="k.id">
               <td>{{ k.name }}</td><td><code>{{ k.prefix }}…</code></td><td>{{ k.scopes.mkString(", ") }}</td>
               <td class="small">{{ k.expiresAt.map(Fmt.dateTime).getOrElse("無期限") }}</td>
-              <td class="small">{{ k.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
+              <td class="small" :title='k.lastUsedAt.map(Fmt.dateTime).getOrElse("")'>{{ k.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
               <td><button class="danger small" @click="revoke(s, k)">失効</button></td>
             </tr>
             <tr v-if="s.keys.mapC(_.isEmpty)"><td colspan="6" class="muted">APIキーはありません</td></tr>
@@ -722,7 +723,7 @@ def port(f: ClientConfigDto => Option[Int]) = cfg.mapC(_.flatMap(f).map(_.toStri
             <tr v-for="g in s.grants" :key="g.clientId">
               <td>{{ g.name }}</td><td class="small">{{ grantScopes(g) }}</td>
               <td class="small">{{ Fmt.dateTime(g.createdAt) }}</td>
-              <td class="small">{{ g.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
+              <td class="small" :title='g.lastUsedAt.map(Fmt.dateTime).getOrElse("")'>{{ g.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
               <td><button class="danger small" @click="revokeGrant(s, g)">取り消す</button></td>
             </tr>
             <tr v-if="s.grants.mapC(_.isEmpty)"><td colspan="5" class="muted">連携しているサービスはありません</td></tr>

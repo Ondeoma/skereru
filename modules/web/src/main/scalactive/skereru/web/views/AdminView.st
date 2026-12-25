@@ -260,7 +260,7 @@ def stat(s: State, f: StatsDto => String) = s.stats.mapC(_.map(f).getOrElse("…
               <td class="small nowrap"><button class="ghost small" @click="quota(s, u)">{{ usage(u) }}</button></td>
               <td><input type="checkbox" :checked="u.isAdmin" @change="patchUser(s, u, UpdateUserReq(None, Some(event.checked), None, None))"></td>
               <td><input type="checkbox" :checked="u.disabled" @change="patchUser(s, u, UpdateUserReq(None, None, Some(event.checked), None))"></td>
-              <td class="small">{{ u.lastLoginAt.map(Fmt.ago).getOrElse("—") }}</td>
+              <td class="small" :title='u.lastLoginAt.map(Fmt.dateTime).getOrElse("")'>{{ u.lastLoginAt.map(Fmt.ago).getOrElse("—") }}</td>
               <td><button class="danger small" @click="deleteUser(s, u)">削除</button></td>
             </tr>
           </tbody>
